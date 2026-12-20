@@ -263,7 +263,7 @@ const restorePanel = () => `<input id="restoreFile" type="file" accept=".json,ap
 function lockScreen(){
   const fresh = !localStorage.getItem(STORE), v = storedVault(), pk = !fresh && v && v.pk && v.pk.length && passkeyApi();
   return `<div class="lock">
-    <div class="logo">◈</div>
+    <div class="logo"><svg width="64" height="64" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="22" fill="#002fa7"/><g stroke="#fff" stroke-width="6.5" stroke-linecap="round"><path d="M32 30v40M44 30v40M56 30v40M68 30v40"/><path d="M24 63L76 37"/></g></svg></div>
     <h1 style="text-align:center">NoTch</h1>
     <p class="muted" style="text-align:center">${fresh ? `Choose a passphrase of at least ${MIN_PASS} characters. Four or more unrelated words are easy to remember and hard to guess. It encrypts everything you record, and it cannot be recovered if forgotten.` : "Enter your passphrase."}</p>
     ${pk ? `<button id="pkGo" style="margin-bottom:6px">Unlock with Face ID or passkey</button><div class="err" id="pkErr"></div><p class="muted" style="text-align:center">or use your passphrase</p>` : ""}
