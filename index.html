@@ -56,6 +56,12 @@ nav a.on{color:var(--accent)}
 .err{color:var(--warn);font-size:14px;min-height:20px;margin-top:8px}
 .hidden{display:none}
 .map{height:220px;border-radius:12px;margin-top:10px;background:var(--line);z-index:0}
+header{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;justify-content:space-between;max-width:520px;margin:0 auto;padding:calc(8px + env(safe-area-inset-top)) 16px 8px}
+header b{font-size:15px;color:var(--muted)}
+header button{width:auto;padding:9px 16px;font-size:15px;background:var(--ink)}
+.ok{color:var(--accent);font-size:14px;min-height:20px;margin-top:8px}
+.panel{border-top:1px solid var(--line);margin-top:16px;padding-top:6px}
+.linkbtn{background:none;color:var(--accent);padding:10px 0;font-weight:600}
 a.ghost-link{background:var(--card);color:var(--ink);border:1px solid var(--line);margin-top:10px}
 </style>
 </head>
@@ -64,10 +70,12 @@ a.ghost-link{background:var(--card);color:var(--ink);border:1px solid var(--line
 <script>
 "use strict";
 /* Waypoint: a private, on-device encounter log.
-   All data is encrypted with AES-GCM using a key derived from the user's passcode (PBKDF2).
+   All data is encrypted with AES-GCM using a key derived from the user's passphrase (PBKDF2).
    Nothing is sent anywhere. */
 
 const STORE = "wp.vault.v1";
+const MIN_PASS = 12;
+const NEW_ITER = 600000, OLD_ITER = 250000;
 const MET = ["App","Sauna","Bar or club","Party","Cruising","Someone I know","Other"];
 const ACTS = ["Kissing","Oral (giving)","Oral (receiving)","Anal (top)","Anal (bottom)","Rimming","Toys","Mutual masturbation","Group","Other"];
 const PROTECT = ["Condom used","No condom","I am on PrEP","Partner on PrEP","Partner undetectable","Don't know"];
@@ -75,54 +83,93 @@ const CHEMS = ["None","Alcohol","Poppers","G (GHB/GBL)","Tina (crystal meth)","M
 const PLACES = ["My place","Their place","Hotel","Sauna","Cruising area","Car","Party","Other"];
 const LENGTH = ["Under 1 hour","1 to 3 hours","3 to 12 hours","Over 12 hours"];
 const FEELINGS = ["Good","Fine","Flat","Anxious","Regret","Ashamed","Unsafe","Wrecked"];
+const TESTING_URL = "https://sexualhealthni.info/stis/gettingtested/";
 
-let key = null, salt = null, data = null, view = "home", draft = null, openId = null;
+let key = null, salt = null, iter = NEW_ITER, data = null, view = "home", draft = null, openId = null;
+let pending = null;     /* a backup file read on the lock screen or in More, waiting for its passphrase */
+let resumeForm = false; /* return to an unfinished entry after unlocking */
 
 /* ---------- crypto ---------- */
 const enc = new TextEncoder(), dec = new TextDecoder();
-const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
+const b64 = u => { let s = ""; new Uint8Array(u).forEach(b => s += String.fromCharCode(b)); return btoa(s); };
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function deriveKey(pass, saltBytes){
+async function deriveKey(pass, saltBytes, iterations){
   const base = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey({name:"PBKDF2", salt:saltBytes, iterations:250000, hash:"SHA-256"}, base, {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2", salt:saltBytes, iterations, hash:"SHA-256"}, base, {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
 }
-async function save(){
+async function seal(){
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await crypto.subtle.encrypt({name:"AES-GCM", iv}, key, enc.encode(JSON.stringify(data)));
-  localStorage.setItem(STORE, JSON.stringify({salt:b64(salt), iv:b64(iv), ct:b64(ct)}));
+  return JSON.stringify({app:"waypoint", v:2, iter, salt:b64(salt), iv:b64(iv), ct:b64(ct)});
+}
+async function save(){ localStorage.setItem(STORE, await seal()); }
+/* Opens any vault text (stored or from a backup file). Throws on a wrong passphrase. */
+async function openVault(text, pass){
+  const v = JSON.parse(text);
+  if (!v || !v.salt || !v.iv || !v.ct) throw new Error("format");
+  const s = unb64(v.salt), it = v.iter || OLD_ITER;
+  const k = await deriveKey(pass, s, it);
+  let pt;
+  try { pt = await crypto.subtle.decrypt({name:"AES-GCM", iv:unb64(v.iv)}, k, unb64(v.ct)); }
+  catch { throw new Error("passphrase"); }
+  const d = JSON.parse(dec.decode(pt));
+  if (!d || !Array.isArray(d.entries)) throw new Error("format");
+  return {key:k, salt:s, iter:it, data:d};
 }
 async function unlock(pass){
-  const v = JSON.parse(localStorage.getItem(STORE));
-  salt = unb64(v.salt);
-  const k = await deriveKey(pass, salt);
-  const pt = await crypto.subtle.decrypt({name:"AES-GCM", iv:unb64(v.iv)}, k, unb64(v.ct));
-  key = k; data = JSON.parse(dec.decode(pt));
+  const o = await openVault(localStorage.getItem(STORE), pass);
+  key = o.key; salt = o.salt; iter = o.iter; data = o.data;
+}
+async function setPassphrase(pass){
+  salt = crypto.getRandomValues(new Uint8Array(16)); iter = NEW_ITER;
+  key = await deriveKey(pass, salt, iter);
 }
 async function create(pass){
-  salt = crypto.getRandomValues(new Uint8Array(16));
-  key = await deriveKey(pass, salt);
-  data = {started:new Date().toISOString(), entries:[], lastTest:"", range:90};
+  await setPassphrase(pass);
+  data = {started:new Date().toISOString(), entries:[], range:90};
   await save();
 }
-function lock(){ key = null; data = null; view = "home"; render(); }
+const weakPass = p => p.length < MIN_PASS;
+
+/* Hide everything immediately: drops the key and decrypted data, and clears the screen. */
+function lock(){
+  if (!key) return;
+  resumeForm = view === "form";
+  key = null; data = null; openId = null; pending = null;
+  if (!resumeForm){ view = "home"; draft = null; }
+  render();
+}
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const DAY = 864e5;
 const fmt = iso => new Date(iso).toLocaleString("en-GB",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+const fmtDate = ymd => new Date(ymd + "T12:00").toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"});
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 const localInput = d => { const z = new Date(d - d.getTimezoneOffset()*6e4); return z.toISOString().slice(0,16); };
 const sorted = () => [...data.entries].sort((a,b) => b.at.localeCompare(a.at));
 const within = days => data.entries.filter(e => Date.now() - new Date(e.at) < days*DAY);
-const usedChems = e => (e.chems||[]).some(c => c !== "None" && c !== "Alcohol");
 const sinceDays = iso => Math.floor((Date.now() - new Date(iso)) / DAY);
+const has = (e, f) => Array.isArray(e[f]) ? e[f].length > 0 : !!e[f];
+const usedChems = e => (e.chems||[]).some(c => c !== "None" && c !== "Alcohol");
+const names = e => (e.who||"").split(/,|&|\band\b/i).map(n => n.trim().toLowerCase()).filter(Boolean);
 function tally(list, field){
-  const m = {}; list.forEach(e => (e[field]||[]).forEach(t => m[t] = (m[t]||0)+1));
+  const m = {};
+  list.forEach(e => [].concat(e[field] || []).forEach(t => { if (t) m[t] = (m[t]||0)+1; }));
   return Object.entries(m).sort((a,b)=>b[1]-a[1]);
 }
 const chips = (name, opts, sel) => `<div class="chips" data-group="${name}">${opts.map(o => `<div class="chip ${sel.includes(o)?"on":""}" data-v="${esc(o)}">${esc(o)}</div>`).join("")}</div>`;
 const single = (name, opts, val) => `<div class="chips" data-single="${name}">${opts.map(o => `<div class="chip ${val===o?"on":""}" data-v="${esc(o)}">${esc(o)}</div>`).join("")}</div>`;
-const stat = (n, l) => `<div class="card" style="text-align:center"><div class="big" style="font-size:30px">${n}</div><div class="muted">${l}</div></div>`;
+const stat = (n, l, sub) => `<div class="card" style="text-align:center"><div class="big" style="font-size:30px">${n}</div><div class="muted">${l}</div>${sub ? `<div class="muted" style="font-size:12px;margin-top:4px">${sub}</div>` : ""}</div>`;
+const restoreHelp = `Choose a Waypoint backup file, then enter the passphrase that was in use when the backup was made.`;
+const restorePanel = () => `<input id="restoreFile" type="file" accept=".json,application/json" class="hidden">
+  <div id="restoreAsk" class="${pending ? "" : "hidden"}">
+    <label>Passphrase for this backup</label>
+    <input id="restorePass" type="password" autocomplete="off">
+    <button id="restoreGo" style="margin-top:10px">Restore</button>
+  </div>
+  <div class="err" id="restoreErr"></div><div class="ok" id="restoreOk"></div>`;
 
 /* ---------- screens ---------- */
 function lockScreen(){
@@ -130,30 +177,50 @@ function lockScreen(){
   return `<div class="lock">
     <div class="logo">◈</div>
     <h1 style="text-align:center">Waypoint</h1>
-    <p class="muted" style="text-align:center">${fresh ? "Choose a passcode. It encrypts everything you record on this device. There is no way to recover it if forgotten." : "Enter your passcode."}</p>
-    <input id="pass" type="password" autocomplete="off" placeholder="Passcode (at least 4 characters)">
-    ${fresh ? `<input id="pass2" type="password" autocomplete="off" placeholder="Repeat passcode" style="margin-top:10px">` : ""}
+    <p class="muted" style="text-align:center">${fresh ? `Choose a passphrase of at least ${MIN_PASS} characters. Four or more unrelated words are easy to remember and hard to guess. It encrypts everything you record, and it cannot be recovered if forgotten.` : "Enter your passphrase."}</p>
+    <input id="pass" type="password" autocomplete="${fresh ? "new-password" : "current-password"}" placeholder="Passphrase">
+    ${fresh ? `<input id="pass2" type="password" autocomplete="new-password" placeholder="Repeat passphrase" style="margin-top:10px">` : ""}
     <div class="err" id="err"></div>
     <button id="go" style="margin-top:8px">${fresh ? "Create private log" : "Unlock"}</button>
+    ${fresh ? `<div class="panel"><button class="linkbtn" id="restorePick">Restore from a backup file</button>
+      <p class="muted">${restoreHelp}</p>${restorePanel()}</div>` : ""}
+  </div>`;
+}
+
+function rekeyScreen(){
+  return `<div class="lock">
+    <h1>Set a longer passphrase</h1>
+    <p class="muted">Waypoint now needs a passphrase of at least ${MIN_PASS} characters. Four or more unrelated words work well. Your log is re-encrypted with it straight away.</p>
+    <input id="np1" type="password" autocomplete="new-password" placeholder="New passphrase">
+    <input id="np2" type="password" autocomplete="new-password" placeholder="Repeat new passphrase" style="margin-top:10px">
+    <div class="err" id="err"></div>
+    <button id="rekeyGo" style="margin-top:8px">Save passphrase</button>
   </div>`;
 }
 
 function home(){
   const last = sorted()[0], m30 = within(30), m7 = within(7);
-  const test = data.lastTest ? sinceDays(data.lastTest) : null;
+  const chemRec = m30.filter(e => has(e,"chems"));
+  const named = new Set(m30.flatMap(names)), unnamed = m30.filter(e => !names(e).length).length;
+  const rem = data.testReminder, due = rem && rem <= today();
   return `<h1>Overview</h1>
   <button data-new="1" style="margin-bottom:14px">+ Log an encounter</button>
   <div class="row">${stat(m7.length,"Last 7 days")}${stat(m30.length,"Last 30 days")}</div>
-  <div class="row">${stat(m30.filter(usedChems).length,"With chems (30d)")}${stat(m30.reduce((a,e)=>a+(+e.partners||1),0),"Partners (30d)")}</div>
+  <div class="row">
+    ${stat(chemRec.length ? m30.filter(usedChems).length : "n/a", "With chems (30d)", chemRec.length ? `of ${chemRec.length} with chems recorded` : "not recorded")}
+    ${stat(named.size, "Different named partners (30d)", unnamed ? `plus ${unnamed} encounter${unnamed>1?"s":""} with no name` : "")}
+  </div>
   <div class="card">
     <p style="margin:0"><b>Last encounter:</b> ${last ? `${fmt(last.at)} (${sinceDays(last.at)} days ago)` : "none logged"}</p>
-    <p style="margin:6px 0 0"><b>Last sexual health test:</b> ${test === null ? `not set <span class="muted">(add it under More)</span>` : `${test} days ago${test > 90 ? ` <span class="tag t-slip">Due</span>` : ""}`}</p>
+    ${data.lastTest ? `<p style="margin:6px 0 0"><b>Last test:</b> ${fmtDate(data.lastTest)}</p>` : ""}
+    ${rem ? `<p style="margin:6px 0 0"><b>Testing reminder:</b> ${fmtDate(rem)}${due ? ` <span class="tag t-slip">Reminder date reached</span>` : ""}</p>` : ""}
   </div>`;
 }
 
 function form(){
   const d = draft;
   return `<h1>${d.id ? "Edit encounter" : "Log an encounter"}</h1>
+  <p class="muted">Only fill in what you want to. Anything left blank counts as not recorded.</p>
   <label style="margin-top:0">When</label><input id="at" type="datetime-local" value="${localInput(new Date(d.at))}">
   <label>Where we met</label>${single("met", MET, d.met)}
   <label>Location</label>${single("place", PLACES, d.place)}
@@ -164,8 +231,8 @@ function form(){
     <div id="map" class="map"></div>
     <p class="muted" id="mapHint" style="margin-top:6px">${d.lat != null ? "Pinned. Tap the map to move the pin." : "Tap the map to drop a pin, or use your current location."}</p>
   </div>
-  <div class="row"><div><label>Number of partners</label><input id="partners" type="number" min="1" inputmode="numeric" value="${esc(d.partners)}"></div>
-  <div><label>Name or nickname</label><input id="who" value="${esc(d.who)}" placeholder="Optional"></div></div>
+  <div class="row"><div><label>Number of partners</label><input id="partners" type="number" min="1" inputmode="numeric" value="${esc(d.partners ?? "")}" placeholder="Optional"></div>
+  <div><label>Name or nickname</label><input id="who" value="${esc(d.who)}" placeholder="Separate with commas"></div></div>
   <label>Activity</label>${chips("acts", ACTS, d.acts)}
   <label>Protection</label>${chips("protect", PROTECT, d.protect)}
   <label>Chems</label>${chips("chems", CHEMS, d.chems)}
@@ -181,7 +248,7 @@ function form(){
 function history(){
   if (openId){
     const e = data.entries.find(x => x.id === openId);
-    const line = (t, v) => v && v.length ? `<label>${t}</label><p>${esc(Array.isArray(v) ? v.join(", ") : v)}</p>` : "";
+    const line = (t, v) => v != null && v !== "" && !(Array.isArray(v) && !v.length) ? `<label>${t}</label><p>${esc(Array.isArray(v) ? v.join(", ") : v)}</p>` : "";
     return `<button class="ghost small" id="back">← Back</button>
     <div class="card" style="margin-top:12px">
       <p style="font-weight:700;margin:0">${fmt(e.at)}</p>
@@ -196,35 +263,46 @@ function history(){
   const list = sorted();
   return `<h1>Log</h1>
   ${list.length ? `<div class="card">${list.map(e => `<div class="item" data-open="${e.id}">
-    <div><div style="font-weight:600">${fmt(e.at)}</div><div class="muted">${esc([...(e.acts||[]).slice(0,3)].join(", ") || e.met || "")}</div></div>
+    <div><div style="font-weight:600">${fmt(e.at)}</div><div class="muted">${esc((e.acts||[]).slice(0,3).join(", ") || e.met || e.place || "")}</div></div>
     ${usedChems(e) ? `<span class="tag t-slip">Chems</span>` : ""}</div>`).join("")}</div>`
   : `<div class="card"><p class="muted">Nothing logged yet.</p></div>`}`;
 }
 
 function insights(){
   const range = data.range || 90, m = range === "all" ? data.entries : within(range);
-  const pct = n => m.length ? Math.round(100*n/m.length) + "%" : "n/a";
-  const bars = rows => rows.length ? rows.slice(0,8).map(([k,n]) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(k)}</span><span class="muted" style="flex:0">${n}</span></div><div class="bar"><i style="width:${100*n/rows[0][1]}%"></i></div></div>`).join("") : `<p class="muted">Nothing yet.</p>`;
-  const metRows = Object.entries(m.reduce((a,e)=>(e.met && (a[e.met]=(a[e.met]||0)+1), a), {})).sort((a,b)=>b[1]-a[1]);
+  /* Percentages only count entries where that question was answered. Blank means not recorded, never no. */
+  const share = (field, test) => {
+    const rec = m.filter(e => has(e, field));
+    return rec.length ? [Math.round(100 * rec.filter(test).length / rec.length) + "%", `of ${rec.length} with ${field === "chems" ? "chems" : "protection"} recorded`] : ["n/a", "not recorded"];
+  };
+  const [chP, chS] = share("chems", usedChems);
+  const [ncP, ncS] = share("protect", e => e.protect.includes("No condom"));
+  const bars = (field) => {
+    const rows = tally(m, field), missing = m.filter(e => !has(e, field)).length;
+    const body = rows.length ? rows.slice(0,10).map(([k,n]) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(k)}</span><span class="muted" style="flex:0">${n}</span></div><div class="bar"><i style="width:${100*n/rows[0][1]}%"></i></div></div>`).join("") : `<p class="muted">Nothing recorded.</p>`;
+    return `<div class="card">${body}${missing && rows.length ? `<p class="muted" style="margin:6px 0 0">Not recorded: ${missing} of ${m.length}</p>` : ""}</div>`;
+  };
   const weeks = range === "all" ? Math.max(1, (Date.now() - new Date(data.started))/(7*DAY)) : range/7;
   return `<h1>Stats</h1>
   <div class="seg" id="range" style="margin-bottom:14px">${[[30,"30 days"],[90,"90 days"],[365,"Year"],["all","All"]].map(([v,l]) => `<div data-r="${v}" class="${range==v?"on":""}">${l}</div>`).join("")}</div>
   <div class="row">${stat(m.length,"Encounters")}${stat((m.length/weeks).toFixed(1),"Per week")}</div>
-  <div class="row">${stat(pct(m.filter(usedChems).length),"Involved chems")}${stat(pct(m.filter(e=>(e.protect||[]).includes("No condom")).length),"No condom")}</div>
-  <h2>Activity</h2><div class="card">${bars(tally(m,"acts"))}</div>
-  <h2>Chems</h2><div class="card">${bars(tally(m,"chems"))}</div>
-  <h2>Where we met</h2><div class="card">${bars(metRows)}</div>
-  <h2>Location</h2><div class="card">${bars(Object.entries(m.reduce((a,e)=>(e.place && (a[e.place]=(a[e.place]||0)+1), a), {})).sort((a,b)=>b[1]-a[1]))}</div>
+  <div class="row">${stat(chP,"Involved chems",`${chS}. Alcohol not counted.`)}${stat(ncP,"No condom",ncS)}</div>
+  <h2>Activity</h2>${bars("acts")}
+  <h2>Protection</h2>${bars("protect")}
+  <h2>Chems</h2>${bars("chems")}
+  <h2>Where we met</h2>${bars("met")}
+  <h2>Location</h2>${bars("place")}
   ${m.some(e => e.lat != null) ? `<h2>Map</h2><div id="map" class="map" style="height:300px"></div>` : ""}
-  <h2>How I felt after</h2><div class="card">${bars(tally(m,"after"))}</div>`;
+  <h2>How I felt after</h2>${bars("after")}`;
 }
 
 function more(){
   return `<h1>More</h1>
   <h2 style="margin-top:0">Sexual health</h2>
   <div class="card">
-    <label style="margin-top:0">Date of last test</label><input id="lastTest" type="date" value="${esc(data.lastTest||"")}">
-    <p class="muted" style="margin-top:8px">Overview flags a test as due after 3 months.</p>
+    <label style="margin-top:0">Last test (optional)</label><input id="lastTest" type="date" value="${esc(data.lastTest||"")}">
+    <label>Remind me to test on (optional)</label><input id="testReminder" type="date" value="${esc(data.testReminder||"")}">
+    <p class="muted" style="margin-top:8px">Pick your own date. The reminder shows on Overview from that day. For advice on when and how often to test, see <a href="${TESTING_URL}" target="_blank" rel="noopener">Sexual Health NI: getting tested</a>.</p>
     <button id="saveTest">Save</button>
   </div>
   <h2>Help if needed</h2>
@@ -232,11 +310,23 @@ function more(){
     <a class="btn" href="tel:08088088000" style="margin-bottom:8px">Lifeline: 0808 808 8000</a>
     <p class="muted" style="margin:0">Free, 24 hours. In an emergency, especially if someone has collapsed after G, call 999.</p>
   </div>
+  <h2>Backup</h2>
+  <div class="card">
+    <p class="muted">A backup is an encrypted copy of your whole log. It opens only with the passphrase in use when you made it. Keep it somewhere safe, such as Files or iCloud Drive.${data.lastBackup ? ` Last backup: ${fmt(data.lastBackup)}.` : " No backup made yet."}</p>
+    <div class="row"><button class="ghost" id="export">Make a backup</button><button class="ghost" id="restorePick">Restore</button></div>
+    <p class="muted" style="margin-top:10px">Restoring adds any entries from the backup that are not already here. Nothing here is deleted.</p>
+    ${restorePanel()}
+  </div>
   <h2>Privacy</h2>
   <div class="card">
-    <p class="muted">Everything stays encrypted on this device. Nothing is uploaded. Clearing your browser data deletes the log, so export a backup now and then.</p>
-    <div class="row"><button class="ghost" id="export">Export backup</button><button class="ghost" id="lockNow">Lock now</button></div>
-    <button class="warn" id="wipe" style="margin-top:10px">Delete everything</button>
+    <p class="muted">Everything stays encrypted on this device and nothing is uploaded. Waypoint locks the moment you leave the app. Clearing Safari's website data deletes the log, so keep a recent backup.</p>
+    <label>Change passphrase</label>
+    <input id="cp0" type="password" autocomplete="current-password" placeholder="Current passphrase">
+    <input id="cp1" type="password" autocomplete="new-password" placeholder="New passphrase (${MIN_PASS}+ characters)" style="margin-top:8px">
+    <input id="cp2" type="password" autocomplete="new-password" placeholder="Repeat new passphrase" style="margin-top:8px">
+    <button class="ghost" id="cpGo" style="margin-top:10px">Change passphrase</button>
+    <div class="err" id="cpErr"></div><div class="ok" id="cpOk"></div>
+    <button class="warn" id="wipe" style="margin-top:6px">Delete everything</button>
   </div>`;
 }
 
@@ -258,7 +348,7 @@ async function showMaps(){
   el.dataset.ready = "1";
   let L;
   try { L = await loadLeaflet(); } catch { el.innerHTML = `<p class="muted" style="padding:12px">Map unavailable offline. You can still pin your current location.</p>`; return; }
-  if (!document.body.contains(el)) return;
+  if (!document.body.contains(el) || !key) return;
   const map = L.map(el, {attributionControl:true});
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:19, attribution:"© OpenStreetMap"}).addTo(map);
   const dot = (lat, lng) => L.circleMarker([lat, lng], {radius:9, color:"#fff", weight:3, fillColor:"#2f6f6a", fillOpacity:1});
@@ -282,7 +372,7 @@ function setPin(lat, lng, recentre){
   draft.lat = +lat.toFixed(6); draft.lng = +lng.toFixed(6);
   if (liveMap && document.body.contains(liveMap.getContainer())){
     if (liveDot) liveDot.setLatLng([draft.lat, draft.lng]);
-    else liveDot = L.circleMarker([draft.lat, draft.lng], {radius:9, color:"#fff", weight:3, fillColor:"#2f6f6a", fillOpacity:1}).addTo(liveMap);
+    else liveDot = window.L.circleMarker([draft.lat, draft.lng], {radius:9, color:"#fff", weight:3, fillColor:"#2f6f6a", fillOpacity:1}).addTo(liveMap);
     if (recentre) liveMap.setView([draft.lat, draft.lng], 16);
   }
   $("#mapHint").textContent = "Pinned. Tap the map to move the pin.";
@@ -291,49 +381,138 @@ function setPin(lat, lng, recentre){
 /* ---------- render & events ---------- */
 function render(){
   const app = $("#app");
-  if (!key){ app.innerHTML = lockScreen(); bindLock(); return; }
+  if (!key){ app.innerHTML = lockScreen(); bindLock(); bindRestore(); return; }
+  if (view === "rekey"){ app.innerHTML = rekeyScreen(); bindRekey(); return; }
   const tabs = [["home","◎","Overview"],["history","☰","Log"],["insights","◐","Stats"],["more","⋯","More"]];
   const body = view === "form" ? form() : {home, history, insights, more}[view]();
-  app.innerHTML = `<main>${body}</main>${view === "form" ? "" : `<nav>${tabs.map(([v,i,l]) => `<a href="#" data-tab="${v}" class="${view===v?"on":""}"><span>${i}</span>${l}</a>`).join("")}</nav>`}`;
+  app.innerHTML = `<header><b>Waypoint</b><button id="lockTop" aria-label="Lock Waypoint">Lock</button></header>
+  <main>${body}</main>${view === "form" ? "" : `<nav>${tabs.map(([v,i,l]) => `<a href="#" data-tab="${v}" class="${view===v?"on":""}"><span>${i}</span>${l}</a>`).join("")}</nav>`}`;
   bind();
+  bindRestore();
   showMaps();
   window.scrollTo(0,0);
 }
+
+/* After unlocking or restoring: insist on a long passphrase, otherwise carry on. */
+function afterOpen(){
+  view = weakPass(lastPass) ? "rekey" : (resumeForm && draft ? "form" : "home");
+  resumeForm = false; lastPass = "";
+  render();
+}
+let lastPass = "";
 
 function bindLock(){
   const btn = $("#go"), err = $("#err");
   const go = async () => {
     const p = $("#pass").value, fresh = !localStorage.getItem(STORE);
     err.textContent = "";
-    if (p.length < 4) return err.textContent = "Use at least 4 characters.";
-    if (fresh && p !== $("#pass2").value) return err.textContent = "Passcodes do not match.";
     if (!window.crypto || !crypto.subtle) return err.textContent = "This browser cannot encrypt. Open the link in Safari or Chrome.";
+    if (fresh){
+      if (weakPass(p)) return err.textContent = `Use at least ${MIN_PASS} characters.`;
+      if (p !== $("#pass2").value) return err.textContent = "Passphrases do not match.";
+    } else if (!p) return;
     btn.disabled = true; btn.textContent = "Working...";
     try {
-      if (fresh) await create(p); else await unlock(p);
-      render();
+      if (fresh){ await create(p); lastPass = p; } else { await unlock(p); lastPass = p; }
+      afterOpen();
     } catch (e) {
       btn.disabled = false; btn.textContent = fresh ? "Create private log" : "Unlock";
-      err.textContent = fresh ? "Could not create the log (" + (e && e.name || e) + "). Open the link in Safari or Chrome, not inside another app." : "That passcode is not right.";
+      err.textContent = fresh ? "Could not create the log (" + (e && e.name || e) + "). Open the link in Safari or Chrome, not inside another app." : "That passphrase is not right.";
     }
   };
   btn.onclick = go;
-  document.querySelectorAll("input").forEach(i => i.onkeydown = e => e.key === "Enter" && go());
+  ["#pass","#pass2"].forEach(id => { if ($(id)) $(id).onkeydown = e => e.key === "Enter" && go(); });
 }
 
-function newDraft(){ return {at:new Date().toISOString(), met:"", place:"", placeNote:"", lat:null, lng:null, partners:1, who:"", acts:[], protect:[], chems:[], length:"", after:[], notes:""}; }
+function bindRekey(){
+  $("#rekeyGo").onclick = async () => {
+    const a = $("#np1").value, b = $("#np2").value, err = $("#err");
+    if (weakPass(a)) return err.textContent = `Use at least ${MIN_PASS} characters.`;
+    if (a !== b) return err.textContent = "Passphrases do not match.";
+    $("#rekeyGo").disabled = true; $("#rekeyGo").textContent = "Working...";
+    await setPassphrase(a); await save();
+    view = resumeForm && draft ? "form" : "home"; resumeForm = false; render();
+  };
+}
+
+/* Restore: on a fresh install it becomes the log (same passphrase as the backup).
+   When a log already exists it adds the backup's missing entries to it, keeping the current passphrase. */
+function bindRestore(){
+  const pick = $("#restorePick"), file = $("#restoreFile");
+  if (!pick || !file) return;
+  const err = $("#restoreErr"), ok = $("#restoreOk");
+  pick.onclick = () => { file.value = ""; file.click(); };
+  file.onchange = async () => {
+    err.textContent = ok.textContent = "";
+    const f = file.files[0]; if (!f) return;
+    const text = await f.text();
+    try { const v = JSON.parse(text); if (!v.salt || !v.iv || !v.ct) throw 0; }
+    catch { pending = null; $("#restoreAsk").classList.add("hidden"); return err.textContent = "That file is not a Waypoint backup."; }
+    pending = text;
+    $("#restoreAsk").classList.remove("hidden");
+    $("#restorePass").value = ""; $("#restorePass").focus();
+  };
+  const go = async () => {
+    err.textContent = ok.textContent = "";
+    if (!pending) return;
+    const btn = $("#restoreGo"); btn.disabled = true; btn.textContent = "Working...";
+    let o;
+    try { o = await openVault(pending, $("#restorePass").value); }
+    catch (e) {
+      btn.disabled = false; btn.textContent = "Restore";
+      return err.textContent = e.message === "passphrase" ? "That passphrase does not open this backup." : "That file is not a Waypoint backup.";
+    }
+    if (!key){
+      localStorage.setItem(STORE, pending);
+      key = o.key; salt = o.salt; iter = o.iter; data = o.data;
+      lastPass = $("#restorePass").value; pending = null;
+      if (!weakPass(lastPass)) await save();
+      return afterOpen();
+    }
+    const ids = new Set(data.entries.map(e => e.id));
+    const add = o.data.entries.filter(e => !ids.has(e.id));
+    data.entries.push(...add);
+    if (!data.lastTest && o.data.lastTest) data.lastTest = o.data.lastTest;
+    if (!data.testReminder && o.data.testReminder) data.testReminder = o.data.testReminder;
+    if (o.data.started && o.data.started < data.started) data.started = o.data.started;
+    await save();
+    pending = null;
+    $("#restoreAsk").classList.add("hidden"); btn.disabled = false; btn.textContent = "Restore";
+    ok.textContent = `Restored ${add.length} entr${add.length === 1 ? "y" : "ies"}. ${o.data.entries.length - add.length} were already here.`;
+  };
+  $("#restoreGo").onclick = go;
+  $("#restorePass").onkeydown = e => e.key === "Enter" && go();
+}
+
+function newDraft(){ return {at:new Date().toISOString(), met:"", place:"", placeNote:"", lat:null, lng:null, partners:null, who:"", acts:[], protect:[], chems:[], length:"", after:[], notes:""}; }
 
 function readForm(){
   draft.at = new Date($("#at").value).toISOString();
-  draft.partners = Math.max(1, +$("#partners").value || 1);
+  const n = parseInt($("#partners").value, 10);
+  draft.partners = n > 0 ? n : null;
   draft.who = $("#who").value.trim();
   draft.notes = $("#notes").value;
   if ($("#placeNote")) draft.placeNote = $("#placeNote").value.trim();
   if (draft.place === "My place" || !draft.place){ draft.placeNote = ""; draft.lat = draft.lng = null; }
 }
 
+async function exportBackup(){
+  data.lastBackup = new Date().toISOString();
+  await save();
+  const name = `waypoint-backup-${today()}.json`;
+  const blob = new Blob([localStorage.getItem(STORE)], {type:"application/json"});
+  const f = new File([blob], name, {type:"application/json"});
+  if (navigator.canShare && navigator.canShare({files:[f]})){
+    try { await navigator.share({files:[f], title:"Waypoint backup"}); render(); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  render();
+}
+
 function bind(){
-  document.querySelectorAll("[data-tab]").forEach(a => a.onclick = e => { e.preventDefault(); view = a.dataset.tab; openId = null; render(); });
+  $("#lockTop").onclick = () => { if (view === "form") readForm(); lock(); };
+  document.querySelectorAll("[data-tab]").forEach(a => a.onclick = e => { e.preventDefault(); view = a.dataset.tab; openId = null; pending = null; render(); });
   document.querySelectorAll("[data-new]").forEach(b => b.onclick = () => { draft = newDraft(); view = "form"; render(); });
   document.querySelectorAll("[data-group] .chip").forEach(c => c.onclick = () => {
     const g = c.parentElement.dataset.group, v = c.dataset.v, arr = draft[g];
@@ -353,41 +532,44 @@ function bind(){
     if (!navigator.geolocation) return $("#mapHint").textContent = "Location is not available on this device.";
     b.textContent = "Finding you...";
     navigator.geolocation.getCurrentPosition(
-      p => { b.textContent = "Use my current location"; setPin(p.coords.latitude, p.coords.longitude, true); },
-      () => { b.textContent = "Use my current location"; $("#mapHint").textContent = "Could not get your location. Check location access for Safari in Settings, or tap the map instead."; },
+      p => { b.textContent = "Use my current location"; if (key && view === "form") setPin(p.coords.latitude, p.coords.longitude, true); },
+      () => { b.textContent = "Use my current location"; if ($("#mapHint")) $("#mapHint").textContent = "Could not get your location. Check location access for Safari in Settings, or tap the map instead."; },
       {enableHighAccuracy:true, timeout:15000});
   };
   if ($("#unpin")) $("#unpin").onclick = () => { draft.lat = draft.lng = null; if (liveDot){ liveDot.remove(); liveDot = null; } $("#mapHint").textContent = "Tap the map to drop a pin, or use your current location."; };
-  if ($("#cancel")) $("#cancel").onclick = () => { view = draft.id ? "history" : "home"; render(); };
+  if ($("#cancel")) $("#cancel").onclick = () => { view = draft.id ? "history" : "home"; draft = null; render(); };
   if ($("#saveEntry")) $("#saveEntry").onclick = async () => {
     readForm();
-    if (!draft.id){ draft.id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()); data.entries.push(draft); view = "home"; }
+    if (!draft.id){ draft.id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2); data.entries.push(draft); view = "home"; }
     else { data.entries[data.entries.findIndex(e => e.id === draft.id)] = draft; view = "history"; }
+    draft = null;
     await save(); render();
   };
   document.querySelectorAll("[data-open]").forEach(r => r.onclick = () => { openId = r.dataset.open; render(); });
   if ($("#back")) $("#back").onclick = () => { openId = null; render(); };
   if ($("#edit")) $("#edit").onclick = () => { draft = {...newDraft(), ...JSON.parse(JSON.stringify(data.entries.find(e => e.id === openId)))}; view = "form"; render(); };
   if ($("#del")) $("#del").onclick = async () => { if (!confirm("Delete this entry?")) return; data.entries = data.entries.filter(e => e.id !== openId); openId = null; await save(); render(); };
-  if ($("#saveTest")) $("#saveTest").onclick = async () => { data.lastTest = $("#lastTest").value; await save(); view = "home"; render(); };
-  if ($("#lockNow")) $("#lockNow").onclick = lock;
-  if ($("#export")) $("#export").onclick = () => {
-    const blob = new Blob([localStorage.getItem(STORE)], {type:"application/json"});
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-    a.download = `waypoint-backup-${new Date().toISOString().slice(0,10)}.json`; a.click();
+  if ($("#saveTest")) $("#saveTest").onclick = async () => { data.lastTest = $("#lastTest").value; data.testReminder = $("#testReminder").value; await save(); view = "home"; render(); };
+  if ($("#export")) $("#export").onclick = exportBackup;
+  if ($("#cpGo")) $("#cpGo").onclick = async () => {
+    const e = $("#cpErr"), ok = $("#cpOk"), a = $("#cp1").value;
+    e.textContent = ok.textContent = "";
+    try { await openVault(localStorage.getItem(STORE), $("#cp0").value); } catch { return e.textContent = "Current passphrase is not right."; }
+    if (weakPass(a)) return e.textContent = `Use at least ${MIN_PASS} characters.`;
+    if (a !== $("#cp2").value) return e.textContent = "New passphrases do not match.";
+    await setPassphrase(a); await save();
+    ["#cp0","#cp1","#cp2"].forEach(id => $(id).value = "");
+    ok.textContent = "Passphrase changed. Older backups still open with the passphrase they were made with.";
   };
   if ($("#wipe")) $("#wipe").onclick = () => {
     if (prompt('This permanently deletes your whole log. Type DELETE to confirm.') !== "DELETE") return;
-    localStorage.removeItem(STORE); lock();
+    localStorage.removeItem(STORE); key = null; data = null; draft = null; view = "home"; render();
   };
 }
 
-/* Lock automatically when the app is hidden for more than a minute. */
-let hiddenAt = 0;
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) hiddenAt = Date.now();
-  else if (key && Date.now() - hiddenAt > 60000) lock();
-});
+/* Lock the moment the app leaves the screen (app switcher, home screen, another app, screen off). */
+document.addEventListener("visibilitychange", () => { if (document.hidden && key){ if (view === "form" && $("#at")) readForm(); lock(); } });
+addEventListener("pagehide", () => { if (key){ if (view === "form" && $("#at")) readForm(); lock(); } });
 
 render();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
