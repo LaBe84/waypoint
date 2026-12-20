@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f2a33">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Waypoint">
+<meta name="robots" content="noindex">
+<title>Waypoint</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#f4f1ec;--card:#fff;--ink:#1f2a33;--muted:#6b7680;--line:#e3ded6;--accent:#2f6f6a;--accent-soft:#dcebe8;--warn:#a5482f;--warn-soft:#f5e1da;--r:16px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;hyphens:none;word-break:normal;overflow-wrap:normal}
+main{max-width:520px;margin:0 auto;padding:20px 16px 110px}
+h1{font-size:22px;margin:4px 0 16px}
+h2{font-size:17px;margin:22px 0 10px}
+p{margin:0 0 10px}
+.muted{color:var(--muted);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:12px}
+.big{font-size:56px;font-weight:700;line-height:1;margin:6px 0}
+.row{display:flex;gap:10px}
+.row>*{flex:1}
+button,.btn{appearance:none;border:0;border-radius:12px;padding:14px 16px;font-family:inherit;font-weight:600;font-size:16px;line-height:1.2;cursor:pointer;background:var(--accent);color:#fff;width:100%;text-align:center;text-decoration:none;display:block}
+button.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+button.soft{background:var(--accent-soft);color:var(--accent)}
+button.warn{background:var(--warn-soft);color:var(--warn)}
+button.small{padding:8px 12px;font-size:14px;width:auto;display:inline-block}
+label{display:block;font-weight:600;font-size:14px;margin:16px 0 6px}
+input,textarea,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;font-family:inherit;font-size:16px;background:#fff;color:var(--ink)}
+textarea{min-height:80px;resize:vertical}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 12px;font-size:14px;cursor:pointer;user-select:none}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.seg{display:flex;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.seg div{flex:1;text-align:center;padding:11px 4px;font-size:14px;font-weight:600;cursor:pointer}
+.seg div.on{background:var(--ink);color:#fff}
+input[type=range]{padding:0;border:0;accent-color:var(--accent)}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav a{flex:1;text-align:center;padding:8px 2px;font-size:12px;color:var(--muted);text-decoration:none;font-weight:600}
+nav a span{display:block;font-size:20px;line-height:1.2}
+nav a.on{color:var(--accent)}
+.item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.item:last-child{border-bottom:0}
+.tag{font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.t-slip{background:var(--warn-soft);color:var(--warn)}
+.t-urge{background:var(--accent-soft);color:var(--accent)}
+.t-reflect{background:#e8e6f3;color:#4b4580}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.lock{min-height:100vh;display:flex;flex-direction:column;justify-content:center;max-width:360px;margin:0 auto;padding:24px}
+.lock .logo{font-size:40px;text-align:center}
+.err{color:var(--warn);font-size:14px;min-height:20px;margin-top:8px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+/* Waypoint: a private, on-device encounter log.
+   All data is encrypted with AES-GCM using a key derived from the user's passcode (PBKDF2).
+   Nothing is sent anywhere. */
+
+const STORE = "wp.vault.v1";
+const MET = ["App","Sauna","Bar or club","Party","Cruising","Someone I know","Other"];
+const ACTS = ["Kissing","Oral (giving)","Oral (receiving)","Anal (top)","Anal (bottom)","Rimming","Toys","Mutual masturbation","Group","Other"];
+const PROTECT = ["Condom used","No condom","I am on PrEP","Partner on PrEP","Partner undetectable","Don't know"];
+const CHEMS = ["None","Alcohol","Poppers","G (GHB/GBL)","Tina (crystal meth)","Mephedrone","Ketamine","Cocaine","Viagra or similar","Other"];
+const LENGTH = ["Under 1 hour","1 to 3 hours","3 to 12 hours","Over 12 hours"];
+const FEELINGS = ["Good","Fine","Flat","Anxious","Regret","Ashamed","Unsafe","Wrecked"];
+
+let key = null, salt = null, data = null, view = "home", draft = null, openId = null;
+
+/* ---------- crypto ---------- */
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function deriveKey(pass, saltBytes){
+  const base = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2", salt:saltBytes, iterations:250000, hash:"SHA-256"}, base, {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
+}
+async function save(){
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name:"AES-GCM", iv}, key, enc.encode(JSON.stringify(data)));
+  localStorage.setItem(STORE, JSON.stringify({salt:b64(salt), iv:b64(iv), ct:b64(ct)}));
+}
+async function unlock(pass){
+  const v = JSON.parse(localStorage.getItem(STORE));
+  salt = unb64(v.salt);
+  const k = await deriveKey(pass, salt);
+  const pt = await crypto.subtle.decrypt({name:"AES-GCM", iv:unb64(v.iv)}, k, unb64(v.ct));
+  key = k; data = JSON.parse(dec.decode(pt));
+}
+async function create(pass){
+  salt = crypto.getRandomValues(new Uint8Array(16));
+  key = await deriveKey(pass, salt);
+  data = {started:new Date().toISOString(), entries:[], lastTest:"", range:90};
+  await save();
+}
+function lock(){ key = null; data = null; view = "home"; render(); }
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const DAY = 864e5;
+const fmt = iso => new Date(iso).toLocaleString("en-GB",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+const localInput = d => { const z = new Date(d - d.getTimezoneOffset()*6e4); return z.toISOString().slice(0,16); };
+const sorted = () => [...data.entries].sort((a,b) => b.at.localeCompare(a.at));
+const within = days => data.entries.filter(e => Date.now() - new Date(e.at) < days*DAY);
+const usedChems = e => (e.chems||[]).some(c => c !== "None" && c !== "Alcohol");
+const sinceDays = iso => Math.floor((Date.now() - new Date(iso)) / DAY);
+function tally(list, field){
+  const m = {}; list.forEach(e => (e[field]||[]).forEach(t => m[t] = (m[t]||0)+1));
+  return Object.entries(m).sort((a,b)=>b[1]-a[1]);
+}
+const chips = (name, opts, sel) => `<div class="chips" data-group="${name}">${opts.map(o => `<div class="chip ${sel.includes(o)?"on":""}" data-v="${esc(o)}">${esc(o)}</div>`).join("")}</div>`;
+const single = (name, opts, val) => `<div class="chips" data-single="${name}">${opts.map(o => `<div class="chip ${val===o?"on":""}" data-v="${esc(o)}">${esc(o)}</div>`).join("")}</div>`;
+const stat = (n, l) => `<div class="card" style="text-align:center"><div class="big" style="font-size:30px">${n}</div><div class="muted">${l}</div></div>`;
+
+/* ---------- screens ---------- */
+function lockScreen(){
+  const fresh = !localStorage.getItem(STORE);
+  return `<div class="lock">
+    <div class="logo">◈</div>
+    <h1 style="text-align:center">Waypoint</h1>
+    <p class="muted" style="text-align:center">${fresh ? "Choose a passcode. It encrypts everything you record on this device. There is no way to recover it if forgotten." : "Enter your passcode."}</p>
+    <input id="pass" type="password" inputmode="numeric" autocomplete="off" placeholder="Passcode (at least 4 characters)">
+    ${fresh ? `<input id="pass2" type="password" inputmode="numeric" autocomplete="off" placeholder="Repeat passcode" style="margin-top:10px">` : ""}
+    <div class="err" id="err"></div>
+    <button id="go" style="margin-top:8px">${fresh ? "Create private log" : "Unlock"}</button>
+  </div>`;
+}
+
+function home(){
+  const last = sorted()[0], m30 = within(30), m7 = within(7);
+  const test = data.lastTest ? sinceDays(data.lastTest) : null;
+  return `<h1>Overview</h1>
+  <button data-new="1" style="margin-bottom:14px">+ Log an encounter</button>
+  <div class="row">${stat(m7.length,"Last 7 days")}${stat(m30.length,"Last 30 days")}</div>
+  <div class="row">${stat(m30.filter(usedChems).length,"With chems (30d)")}${stat(m30.reduce((a,e)=>a+(+e.partners||1),0),"Partners (30d)")}</div>
+  <div class="card">
+    <p style="margin:0"><b>Last encounter:</b> ${last ? `${fmt(last.at)} (${sinceDays(last.at)} days ago)` : "none logged"}</p>
+    <p style="margin:6px 0 0"><b>Last sexual health test:</b> ${test === null ? `not set <span class="muted">(add it under More)</span>` : `${test} days ago${test > 90 ? ` <span class="tag t-slip">Due</span>` : ""}`}</p>
+  </div>`;
+}
+
+function form(){
+  const d = draft;
+  return `<h1>${d.id ? "Edit encounter" : "Log an encounter"}</h1>
+  <label style="margin-top:0">When</label><input id="at" type="datetime-local" value="${localInput(new Date(d.at))}">
+  <label>Where we met</label>${single("met", MET, d.met)}
+  <div class="row"><div><label>Number of partners</label><input id="partners" type="number" min="1" inputmode="numeric" value="${esc(d.partners)}"></div>
+  <div><label>Name or nickname</label><input id="who" value="${esc(d.who)}" placeholder="Optional"></div></div>
+  <label>Activity</label>${chips("acts", ACTS, d.acts)}
+  <label>Protection</label>${chips("protect", PROTECT, d.protect)}
+  <label>Chems</label>${chips("chems", CHEMS, d.chems)}
+  <label>Length of session</label>${single("length", LENGTH, d.length)}
+  <label>How I felt after</label>${chips("after", FEELINGS, d.after)}
+  <label>Notes</label><textarea id="notes" placeholder="Anything else worth recording">${esc(d.notes)}</textarea>
+  <div class="row" style="margin-top:20px">
+    <button class="ghost" id="cancel">Cancel</button>
+    <button id="saveEntry">Save</button>
+  </div>`;
+}
+
+function history(){
+  if (openId){
+    const e = data.entries.find(x => x.id === openId);
+    const line = (t, v) => v && v.length ? `<label>${t}</label><p>${esc(Array.isArray(v) ? v.join(", ") : v)}</p>` : "";
+    return `<button class="ghost small" id="back">← Back</button>
+    <div class="card" style="margin-top:12px">
+      <p style="font-weight:700;margin:0">${fmt(e.at)}</p>
+      ${line("Where we met", e.met)}${line("Partners", e.partners)}${line("Name or nickname", e.who)}
+      ${line("Activity", e.acts)}${line("Protection", e.protect)}${line("Chems", e.chems)}
+      ${line("Length", e.length)}${line("Felt after", e.after)}${line("Notes", e.notes)}
+    </div>
+    <div class="row"><button class="ghost" id="edit">Edit</button><button class="warn" id="del">Delete</button></div>`;
+  }
+  const list = sorted();
+  return `<h1>Log</h1>
+  ${list.length ? `<div class="card">${list.map(e => `<div class="item" data-open="${e.id}">
+    <div><div style="font-weight:600">${fmt(e.at)}</div><div class="muted">${esc([...(e.acts||[]).slice(0,3)].join(", ") || e.met || "")}</div></div>
+    ${usedChems(e) ? `<span class="tag t-slip">Chems</span>` : ""}</div>`).join("")}</div>`
+  : `<div class="card"><p class="muted">Nothing logged yet.</p></div>`}`;
+}
+
+function insights(){
+  const range = data.range || 90, m = range === "all" ? data.entries : within(range);
+  const pct = n => m.length ? Math.round(100*n/m.length) + "%" : "n/a";
+  const bars = rows => rows.length ? rows.slice(0,8).map(([k,n]) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(k)}</span><span class="muted" style="flex:0">${n}</span></div><div class="bar"><i style="width:${100*n/rows[0][1]}%"></i></div></div>`).join("") : `<p class="muted">Nothing yet.</p>`;
+  const metRows = Object.entries(m.reduce((a,e)=>(e.met && (a[e.met]=(a[e.met]||0)+1), a), {})).sort((a,b)=>b[1]-a[1]);
+  const weeks = range === "all" ? Math.max(1, (Date.now() - new Date(data.started))/(7*DAY)) : range/7;
+  return `<h1>Stats</h1>
+  <div class="seg" id="range" style="margin-bottom:14px">${[[30,"30 days"],[90,"90 days"],[365,"Year"],["all","All"]].map(([v,l]) => `<div data-r="${v}" class="${range==v?"on":""}">${l}</div>`).join("")}</div>
+  <div class="row">${stat(m.length,"Encounters")}${stat((m.length/weeks).toFixed(1),"Per week")}</div>
+  <div class="row">${stat(pct(m.filter(usedChems).length),"Involved chems")}${stat(pct(m.filter(e=>(e.protect||[]).includes("No condom")).length),"No condom")}</div>
+  <h2>Activity</h2><div class="card">${bars(tally(m,"acts"))}</div>
+  <h2>Chems</h2><div class="card">${bars(tally(m,"chems"))}</div>
+  <h2>Where we met</h2><div class="card">${bars(metRows)}</div>
+  <h2>How I felt after</h2><div class="card">${bars(tally(m,"after"))}</div>`;
+}
+
+function more(){
+  return `<h1>More</h1>
+  <h2 style="margin-top:0">Sexual health</h2>
+  <div class="card">
+    <label style="margin-top:0">Date of last test</label><input id="lastTest" type="date" value="${esc(data.lastTest||"")}">
+    <p class="muted" style="margin-top:8px">Overview flags a test as due after 3 months.</p>
+    <button id="saveTest">Save</button>
+  </div>
+  <h2>Help if needed</h2>
+  <div class="card">
+    <a class="btn" href="tel:08088088000" style="margin-bottom:8px">Lifeline: 0808 808 8000</a>
+    <p class="muted" style="margin:0">Free, 24 hours. In an emergency, especially if someone has collapsed after G, call 999.</p>
+  </div>
+  <h2>Privacy</h2>
+  <div class="card">
+    <p class="muted">Everything stays encrypted on this device. Nothing is uploaded. Clearing your browser data deletes the log, so export a backup now and then.</p>
+    <div class="row"><button class="ghost" id="export">Export backup</button><button class="ghost" id="lockNow">Lock now</button></div>
+    <button class="warn" id="wipe" style="margin-top:10px">Delete everything</button>
+  </div>`;
+}
+
+/* ---------- render & events ---------- */
+function render(){
+  const app = $("#app");
+  if (!key){ app.innerHTML = lockScreen(); bindLock(); return; }
+  const tabs = [["home","◎","Overview"],["history","☰","Log"],["insights","◐","Stats"],["more","⋯","More"]];
+  const body = view === "form" ? form() : {home, history, insights, more}[view]();
+  app.innerHTML = `<main>${body}</main>${view === "form" ? "" : `<nav>${tabs.map(([v,i,l]) => `<a href="#" data-tab="${v}" class="${view===v?"on":""}"><span>${i}</span>${l}</a>`).join("")}</nav>`}`;
+  bind();
+  window.scrollTo(0,0);
+}
+
+function bindLock(){
+  const go = async () => {
+    const p = $("#pass").value, err = $("#err");
+    if (p.length < 4) return err.textContent = "Use at least 4 characters.";
+    try {
+      if (!localStorage.getItem(STORE)){
+        if (p !== $("#pass2").value) return err.textContent = "Passcodes do not match.";
+        await create(p);
+      } else await unlock(p);
+      render();
+    } catch { err.textContent = "That passcode is not right."; }
+  };
+  $("#go").onclick = go;
+  document.querySelectorAll("input").forEach(i => i.onkeydown = e => e.key === "Enter" && go());
+  $("#pass").focus();
+}
+
+function newDraft(){ return {at:new Date().toISOString(), met:"", partners:1, who:"", acts:[], protect:[], chems:[], length:"", after:[], notes:""}; }
+
+function readForm(){
+  draft.at = new Date($("#at").value).toISOString();
+  draft.partners = Math.max(1, +$("#partners").value || 1);
+  draft.who = $("#who").value.trim();
+  draft.notes = $("#notes").value;
+}
+
+function bind(){
+  document.querySelectorAll("[data-tab]").forEach(a => a.onclick = e => { e.preventDefault(); view = a.dataset.tab; openId = null; render(); });
+  document.querySelectorAll("[data-new]").forEach(b => b.onclick = () => { draft = newDraft(); view = "form"; render(); });
+  document.querySelectorAll("[data-group] .chip").forEach(c => c.onclick = () => {
+    const g = c.parentElement.dataset.group, v = c.dataset.v, arr = draft[g];
+    const i = arr.indexOf(v); i < 0 ? arr.push(v) : arr.splice(i,1);
+    c.classList.toggle("on");
+  });
+  document.querySelectorAll("[data-single] .chip").forEach(c => c.onclick = () => {
+    const g = c.parentElement.dataset.single, on = draft[g] === c.dataset.v;
+    draft[g] = on ? "" : c.dataset.v;
+    c.parentElement.querySelectorAll(".chip").forEach(x => x.classList.remove("on"));
+    if (!on) c.classList.add("on");
+  });
+  document.querySelectorAll("#range div").forEach(s => s.onclick = async () => { const r = s.dataset.r; data.range = r === "all" ? "all" : +r; await save(); render(); });
+  if ($("#cancel")) $("#cancel").onclick = () => { view = draft.id ? "history" : "home"; render(); };
+  if ($("#saveEntry")) $("#saveEntry").onclick = async () => {
+    readForm();
+    if (!draft.id){ draft.id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()); data.entries.push(draft); view = "home"; }
+    else { data.entries[data.entries.findIndex(e => e.id === draft.id)] = draft; view = "history"; }
+    await save(); render();
+  };
+  document.querySelectorAll("[data-open]").forEach(r => r.onclick = () => { openId = r.dataset.open; render(); });
+  if ($("#back")) $("#back").onclick = () => { openId = null; render(); };
+  if ($("#edit")) $("#edit").onclick = () => { draft = {...newDraft(), ...JSON.parse(JSON.stringify(data.entries.find(e => e.id === openId)))}; view = "form"; render(); };
+  if ($("#del")) $("#del").onclick = async () => { if (!confirm("Delete this entry?")) return; data.entries = data.entries.filter(e => e.id !== openId); openId = null; await save(); render(); };
+  if ($("#saveTest")) $("#saveTest").onclick = async () => { data.lastTest = $("#lastTest").value; await save(); view = "home"; render(); };
+  if ($("#lockNow")) $("#lockNow").onclick = lock;
+  if ($("#export")) $("#export").onclick = () => {
+    const blob = new Blob([localStorage.getItem(STORE)], {type:"application/json"});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = `waypoint-backup-${new Date().toISOString().slice(0,10)}.json`; a.click();
+  };
+  if ($("#wipe")) $("#wipe").onclick = () => {
+    if (prompt('This permanently deletes your whole log. Type DELETE to confirm.') !== "DELETE") return;
+    localStorage.removeItem(STORE); lock();
+  };
+}
+
+/* Lock automatically when the app is hidden for more than a minute. */
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (key && Date.now() - hiddenAt > 60000) lock();
+});
+
+render();
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
