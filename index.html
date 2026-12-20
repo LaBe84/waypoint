@@ -55,6 +55,8 @@ nav a.on{color:var(--accent)}
 .lock .logo{font-size:40px;text-align:center}
 .err{color:var(--warn);font-size:14px;min-height:20px;margin-top:8px}
 .hidden{display:none}
+.map{height:220px;border-radius:12px;margin-top:10px;background:var(--line);z-index:0}
+a.ghost-link{background:var(--card);color:var(--ink);border:1px solid var(--line);margin-top:10px}
 </style>
 </head>
 <body>
@@ -70,6 +72,7 @@ const MET = ["App","Sauna","Bar or club","Party","Cruising","Someone I know","Ot
 const ACTS = ["Kissing","Oral (giving)","Oral (receiving)","Anal (top)","Anal (bottom)","Rimming","Toys","Mutual masturbation","Group","Other"];
 const PROTECT = ["Condom used","No condom","I am on PrEP","Partner on PrEP","Partner undetectable","Don't know"];
 const CHEMS = ["None","Alcohol","Poppers","G (GHB/GBL)","Tina (crystal meth)","Mephedrone","Ketamine","Cocaine","Viagra or similar","Other"];
+const PLACES = ["My place","Their place","Hotel","Sauna","Cruising area","Car","Party","Other"];
 const LENGTH = ["Under 1 hour","1 to 3 hours","3 to 12 hours","Over 12 hours"];
 const FEELINGS = ["Good","Fine","Flat","Anxious","Regret","Ashamed","Unsafe","Wrecked"];
 
@@ -153,6 +156,14 @@ function form(){
   return `<h1>${d.id ? "Edit encounter" : "Log an encounter"}</h1>
   <label style="margin-top:0">When</label><input id="at" type="datetime-local" value="${localInput(new Date(d.at))}">
   <label>Where we met</label>${single("met", MET, d.met)}
+  <label>Location</label>${single("place", PLACES, d.place)}
+  <div id="placeMore" class="${d.place && d.place !== "My place" ? "" : "hidden"}">
+    <label>Location details</label>
+    <input id="placeNote" value="${esc(d.placeNote)}" placeholder="Area, street, hotel name, room number">
+    <div class="row" style="margin-top:10px"><button class="soft" id="pin" type="button">Use my current location</button><button class="ghost" id="unpin" type="button">Remove pin</button></div>
+    <div id="map" class="map"></div>
+    <p class="muted" id="mapHint" style="margin-top:6px">${d.lat != null ? "Pinned. Tap the map to move the pin." : "Tap the map to drop a pin, or use your current location."}</p>
+  </div>
   <div class="row"><div><label>Number of partners</label><input id="partners" type="number" min="1" inputmode="numeric" value="${esc(d.partners)}"></div>
   <div><label>Name or nickname</label><input id="who" value="${esc(d.who)}" placeholder="Optional"></div></div>
   <label>Activity</label>${chips("acts", ACTS, d.acts)}
@@ -174,7 +185,9 @@ function history(){
     return `<button class="ghost small" id="back">← Back</button>
     <div class="card" style="margin-top:12px">
       <p style="font-weight:700;margin:0">${fmt(e.at)}</p>
-      ${line("Where we met", e.met)}${line("Partners", e.partners)}${line("Name or nickname", e.who)}
+      ${line("Where we met", e.met)}${line("Location", e.place)}${e.place !== "My place" ? line("Location details", e.placeNote) : ""}
+      ${e.lat != null ? `<div id="map" class="map"></div><a class="btn ghost-link" href="${mapsLink(e.lat, e.lng)}" target="_blank" rel="noopener">Open in Maps</a>` : ""}
+      ${line("Partners", e.partners)}${line("Name or nickname", e.who)}
       ${line("Activity", e.acts)}${line("Protection", e.protect)}${line("Chems", e.chems)}
       ${line("Length", e.length)}${line("Felt after", e.after)}${line("Notes", e.notes)}
     </div>
@@ -201,6 +214,8 @@ function insights(){
   <h2>Activity</h2><div class="card">${bars(tally(m,"acts"))}</div>
   <h2>Chems</h2><div class="card">${bars(tally(m,"chems"))}</div>
   <h2>Where we met</h2><div class="card">${bars(metRows)}</div>
+  <h2>Location</h2><div class="card">${bars(Object.entries(m.reduce((a,e)=>(e.place && (a[e.place]=(a[e.place]||0)+1), a), {})).sort((a,b)=>b[1]-a[1]))}</div>
+  ${m.some(e => e.lat != null) ? `<h2>Map</h2><div id="map" class="map" style="height:300px"></div>` : ""}
   <h2>How I felt after</h2><div class="card">${bars(tally(m,"after"))}</div>`;
 }
 
@@ -225,6 +240,54 @@ function more(){
   </div>`;
 }
 
+/* ---------- maps (Leaflet + OpenStreetMap, loaded only when a map is shown) ---------- */
+const mapsLink = (lat, lng) => /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? `https://maps.apple.com/?q=${lat},${lng}` : `https://www.google.com/maps?q=${lat},${lng}`;
+let leafletP = null;
+function loadLeaflet(){
+  return leafletP ||= new Promise((res, rej) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.append(css);
+    const js = document.createElement("script"); js.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    js.onload = () => res(window.L); js.onerror = () => { leafletP = null; rej(new Error("offline")); };
+    document.head.append(js);
+  });
+}
+let liveMap = null, liveDot = null;
+async function showMaps(){
+  const el = $("#map");
+  if (!el || el.closest(".hidden") || el.dataset.ready) return;
+  el.dataset.ready = "1";
+  let L;
+  try { L = await loadLeaflet(); } catch { el.innerHTML = `<p class="muted" style="padding:12px">Map unavailable offline. You can still pin your current location.</p>`; return; }
+  if (!document.body.contains(el)) return;
+  const map = L.map(el, {attributionControl:true});
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:19, attribution:"© OpenStreetMap"}).addTo(map);
+  const dot = (lat, lng) => L.circleMarker([lat, lng], {radius:9, color:"#fff", weight:3, fillColor:"#2f6f6a", fillOpacity:1});
+  if (view === "form"){
+    liveMap = map; liveDot = null;
+    const last = sorted().find(e => e.lat != null);
+    if (draft.lat != null){ liveDot = dot(draft.lat, draft.lng).addTo(map); map.setView([draft.lat, draft.lng], 16); }
+    else if (last) map.setView([last.lat, last.lng], 13);
+    else map.setView([54.5, -3], 5);
+    map.on("click", ev => setPin(ev.latlng.lat, ev.latlng.lng, false));
+  } else if (view === "history"){
+    const e = data.entries.find(x => x.id === openId);
+    dot(e.lat, e.lng).addTo(map); map.setView([e.lat, e.lng], 16);
+  } else {
+    const range = data.range || 90, pts = (range === "all" ? data.entries : within(range)).filter(e => e.lat != null);
+    pts.forEach(e => dot(e.lat, e.lng).bindPopup(`${esc(fmt(e.at))}<br>${esc(e.place || "")}`).addTo(map));
+    map.fitBounds(L.latLngBounds(pts.map(e => [e.lat, e.lng])).pad(0.3), {maxZoom:15});
+  }
+}
+function setPin(lat, lng, recentre){
+  draft.lat = +lat.toFixed(6); draft.lng = +lng.toFixed(6);
+  if (liveMap && document.body.contains(liveMap.getContainer())){
+    if (liveDot) liveDot.setLatLng([draft.lat, draft.lng]);
+    else liveDot = L.circleMarker([draft.lat, draft.lng], {radius:9, color:"#fff", weight:3, fillColor:"#2f6f6a", fillOpacity:1}).addTo(liveMap);
+    if (recentre) liveMap.setView([draft.lat, draft.lng], 16);
+  }
+  $("#mapHint").textContent = "Pinned. Tap the map to move the pin.";
+}
+
 /* ---------- render & events ---------- */
 function render(){
   const app = $("#app");
@@ -233,6 +296,7 @@ function render(){
   const body = view === "form" ? form() : {home, history, insights, more}[view]();
   app.innerHTML = `<main>${body}</main>${view === "form" ? "" : `<nav>${tabs.map(([v,i,l]) => `<a href="#" data-tab="${v}" class="${view===v?"on":""}"><span>${i}</span>${l}</a>`).join("")}</nav>`}`;
   bind();
+  showMaps();
   window.scrollTo(0,0);
 }
 
@@ -257,13 +321,15 @@ function bindLock(){
   document.querySelectorAll("input").forEach(i => i.onkeydown = e => e.key === "Enter" && go());
 }
 
-function newDraft(){ return {at:new Date().toISOString(), met:"", partners:1, who:"", acts:[], protect:[], chems:[], length:"", after:[], notes:""}; }
+function newDraft(){ return {at:new Date().toISOString(), met:"", place:"", placeNote:"", lat:null, lng:null, partners:1, who:"", acts:[], protect:[], chems:[], length:"", after:[], notes:""}; }
 
 function readForm(){
   draft.at = new Date($("#at").value).toISOString();
   draft.partners = Math.max(1, +$("#partners").value || 1);
   draft.who = $("#who").value.trim();
   draft.notes = $("#notes").value;
+  if ($("#placeNote")) draft.placeNote = $("#placeNote").value.trim();
+  if (draft.place === "My place" || !draft.place){ draft.placeNote = ""; draft.lat = draft.lng = null; }
 }
 
 function bind(){
@@ -279,8 +345,19 @@ function bind(){
     draft[g] = on ? "" : c.dataset.v;
     c.parentElement.querySelectorAll(".chip").forEach(x => x.classList.remove("on"));
     if (!on) c.classList.add("on");
+    if (g === "place"){ $("#placeMore").classList.toggle("hidden", !draft.place || draft.place === "My place"); showMaps(); }
   });
   document.querySelectorAll("#range div").forEach(s => s.onclick = async () => { const r = s.dataset.r; data.range = r === "all" ? "all" : +r; await save(); render(); });
+  if ($("#pin")) $("#pin").onclick = () => {
+    const b = $("#pin");
+    if (!navigator.geolocation) return $("#mapHint").textContent = "Location is not available on this device.";
+    b.textContent = "Finding you...";
+    navigator.geolocation.getCurrentPosition(
+      p => { b.textContent = "Use my current location"; setPin(p.coords.latitude, p.coords.longitude, true); },
+      () => { b.textContent = "Use my current location"; $("#mapHint").textContent = "Could not get your location. Check location access for Safari in Settings, or tap the map instead."; },
+      {enableHighAccuracy:true, timeout:15000});
+  };
+  if ($("#unpin")) $("#unpin").onclick = () => { draft.lat = draft.lng = null; if (liveDot){ liveDot.remove(); liveDot = null; } $("#mapHint").textContent = "Tap the map to drop a pin, or use your current location."; };
   if ($("#cancel")) $("#cancel").onclick = () => { view = draft.id ? "history" : "home"; render(); };
   if ($("#saveEntry")) $("#saveEntry").onclick = async () => {
     readForm();
