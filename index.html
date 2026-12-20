@@ -70,7 +70,7 @@ a.ghost-link{background:var(--card);color:var(--ink);border:1px solid var(--line
 <script>
 "use strict";
 /* Waypoint: a private, on-device encounter log.
-   All data is encrypted with AES-GCM using a key derived from the user's passphrase (PBKDF2).
+   All data is encrypted with AES-GCM. See the crypto section for how the keys work.
    Nothing is sent anywhere. */
 
 const STORE = "wp.vault.v1";
@@ -85,57 +85,118 @@ const LENGTH = ["Under 1 hour","1 to 3 hours","3 to 12 hours","Over 12 hours"];
 const FEELINGS = ["Good","Fine","Flat","Anxious","Regret","Ashamed","Unsafe","Wrecked"];
 const TESTING_URL = "https://sexualhealthni.info/stis/gettingtested/";
 
-let key = null, salt = null, iter = NEW_ITER, data = null, view = "home", draft = null, openId = null;
+let key = null, dekRaw = null, meta = null, data = null, view = "home", draft = null, openId = null;
 let pending = null;     /* a backup file read on the lock screen or in More, waiting for its passphrase */
 let resumeForm = false; /* return to an unfinished entry after unlocking */
+let holdLock = 0;       /* above 0 while a system sheet (Face ID, share) is open, so it does not trigger a lock */
 
-/* ---------- crypto ---------- */
+/* ---------- crypto ----------
+   The log is encrypted with its own random key (the data key).
+   That key is stored twice, each copy locked separately: once by the passphrase (PBKDF2),
+   and optionally once per passkey (WebAuthn PRF + HKDF). Either one can unlock the log. */
 const enc = new TextEncoder(), dec = new TextDecoder();
 const b64 = u => { let s = ""; new Uint8Array(u).forEach(b => s += String.fromCharCode(b)); return btoa(s); };
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function deriveKey(pass, saltBytes, iterations){
+const b64url = u => b64(u).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const rand = n => crypto.getRandomValues(new Uint8Array(n));
+const aes = raw => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt","decrypt"]);
+async function passKek(pass, saltBytes, iterations){
   const base = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
   return crypto.subtle.deriveKey({name:"PBKDF2", salt:saltBytes, iterations, hash:"SHA-256"}, base, {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
 }
+async function prfKek(secret){
+  const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"HKDF", hash:"SHA-256", salt:new Uint8Array(32), info:enc.encode("waypoint data key")}, base, {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
+}
+async function wrap(kek, raw){ const iv = rand(12); return {iv:b64(iv), w:b64(await crypto.subtle.encrypt({name:"AES-GCM", iv}, kek, raw))}; }
+const unwrap = async (kek, x) => new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM", iv:unb64(x.iv)}, kek, unb64(x.w)));
+async function wrapWithPass(pass, raw){ const salt = rand(16); return {iter:NEW_ITER, salt:b64(salt), ...(await wrap(await passKek(pass, salt, NEW_ITER), raw))}; }
+
 async function seal(){
-  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const iv = rand(12);
   const ct = await crypto.subtle.encrypt({name:"AES-GCM", iv}, key, enc.encode(JSON.stringify(data)));
-  return JSON.stringify({app:"waypoint", v:2, iter, salt:b64(salt), iv:b64(iv), ct:b64(ct)});
+  return JSON.stringify({app:"waypoint", v:3, pw:meta.pw, pk:meta.pk, iv:b64(iv), ct:b64(ct)});
 }
 async function save(){ localStorage.setItem(STORE, await seal()); }
-/* Opens any vault text (stored or from a backup file). Throws on a wrong passphrase. */
+const storedVault = () => { try { return JSON.parse(localStorage.getItem(STORE)); } catch { return null; } };
+async function decryptData(dk, v){
+  const d = JSON.parse(dec.decode(await crypto.subtle.decrypt({name:"AES-GCM", iv:unb64(v.iv)}, dk, unb64(v.ct))));
+  if (!d || !Array.isArray(d.entries)) throw new Error("format");
+  return d;
+}
+/* Opens any vault text (stored or from a backup file) with a passphrase. Throws on a wrong passphrase.
+   Older vaults (before version 3) were encrypted directly with the passphrase key: they are opened
+   that way and given a fresh data key. */
 async function openVault(text, pass){
   const v = JSON.parse(text);
-  if (!v || !v.salt || !v.iv || !v.ct) throw new Error("format");
-  const s = unb64(v.salt), it = v.iter || OLD_ITER;
-  const k = await deriveKey(pass, s, it);
-  let pt;
-  try { pt = await crypto.subtle.decrypt({name:"AES-GCM", iv:unb64(v.iv)}, k, unb64(v.ct)); }
-  catch { throw new Error("passphrase"); }
-  const d = JSON.parse(dec.decode(pt));
-  if (!d || !Array.isArray(d.entries)) throw new Error("format");
-  return {key:k, salt:s, iter:it, data:d};
+  if (!v || !v.iv || !v.ct || !(v.pw || v.salt)) throw new Error("format");
+  if (v.pw){
+    let raw;
+    try { raw = await unwrap(await passKek(pass, unb64(v.pw.salt), v.pw.iter), v.pw); } catch { throw new Error("passphrase"); }
+    return {raw, data:await decryptData(await aes(raw), v), meta:{pw:v.pw, pk:v.pk || []}};
+  }
+  const k = await passKek(pass, unb64(v.salt), v.iter || OLD_ITER);
+  let d;
+  try { d = await decryptData(k, v); } catch (e) { throw new Error(e.message === "format" ? "format" : "passphrase"); }
+  const raw = rand(32);
+  return {raw, data:d, meta:{pw:await wrapWithPass(pass, raw), pk:[]}, legacy:true};
 }
-async function unlock(pass){
-  const o = await openVault(localStorage.getItem(STORE), pass);
-  key = o.key; salt = o.salt; iter = o.iter; data = o.data;
-}
-async function setPassphrase(pass){
-  salt = crypto.getRandomValues(new Uint8Array(16)); iter = NEW_ITER;
-  key = await deriveKey(pass, salt, iter);
-}
+async function adopt(o){ dekRaw = o.raw; key = await aes(o.raw); data = o.data; meta = o.meta; if (o.legacy) await save(); }
+async function unlock(pass){ await adopt(await openVault(localStorage.getItem(STORE), pass)); }
+async function setPassphrase(pass){ meta.pw = await wrapWithPass(pass, dekRaw); }
 async function create(pass){
-  await setPassphrase(pass);
-  data = {started:new Date().toISOString(), entries:[], range:90};
+  const raw = rand(32);
+  await adopt({raw, data:{started:new Date().toISOString(), entries:[], range:90}, meta:{pw:await wrapWithPass(pass, raw), pk:[]}});
   await save();
 }
 const weakPass = p => p.length < MIN_PASS;
 
-/* Hide everything immediately: drops the key and decrypted data, and clears the screen. */
+/* ---------- passkeys (Face ID / Touch ID) ---------- */
+const passkeyApi = () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
+async function withHold(fn){ holdLock++; try { return await fn(); } finally { setTimeout(() => holdLock--, 800); } }
+async function addPasskey(){
+  const prfSalt = rand(32);
+  const cred = await withHold(() => navigator.credentials.create({publicKey:{
+    rp:{name:"Waypoint"}, user:{id:rand(16), name:"Waypoint log", displayName:"Waypoint log"},
+    challenge:rand(32), pubKeyCredParams:[{type:"public-key", alg:-7},{type:"public-key", alg:-257}],
+    authenticatorSelection:{residentKey:"required", userVerification:"required"},
+    extensions:{prf:{eval:{first:prfSalt}}}}}));
+  const ext = cred.getClientExtensionResults().prf;
+  if (!ext || ext.enabled === false) throw new Error("noprf");
+  let secret = ext.results && ext.results.first;
+  if (!secret){ /* some devices only return the secret when the passkey is used, so use it once now */
+    const got = await getPrf([{id:b64(cred.rawId), salt:b64(prfSalt)}]);
+    secret = got.secret;
+  }
+  if (!secret) throw new Error("noprf");
+  meta.pk = [...(meta.pk || []), {id:b64(cred.rawId), salt:b64(prfSalt), ...(await wrap(await prfKek(secret), dekRaw)), added:new Date().toISOString()}];
+  await save();
+}
+async function getPrf(list){
+  const evalBy = {};
+  list.forEach(p => evalBy[b64url(unb64(p.id))] = {first:unb64(p.salt)});
+  const a = await withHold(() => navigator.credentials.get({publicKey:{
+    challenge:rand(32), userVerification:"required",
+    allowCredentials:list.map(p => ({type:"public-key", id:unb64(p.id)})),
+    extensions:{prf:{evalByCredential:evalBy}}}}));
+  const r = a.getClientExtensionResults().prf;
+  return {id:b64(a.rawId), secret:r && r.results && r.results.first};
+}
+async function unlockWithPasskey(){
+  const v = storedVault();
+  const got = await getPrf(v.pk);
+  if (!got.secret) throw new Error("noprf");
+  const p = v.pk.find(x => x.id === got.id);
+  if (!p) throw new Error("unknown");
+  const raw = await unwrap(await prfKek(got.secret), p);
+  await adopt({raw, data:await decryptData(await aes(raw), v), meta:{pw:v.pw, pk:v.pk}});
+}
+
+/* Hide everything immediately: drops the keys and decrypted data, and clears the screen. */
 function lock(){
   if (!key) return;
   resumeForm = view === "form";
-  key = null; data = null; openId = null; pending = null;
+  key = null; dekRaw = null; meta = null; data = null; openId = null; pending = null;
   if (!resumeForm){ view = "home"; draft = null; }
   render();
 }
@@ -173,11 +234,12 @@ const restorePanel = () => `<input id="restoreFile" type="file" accept=".json,ap
 
 /* ---------- screens ---------- */
 function lockScreen(){
-  const fresh = !localStorage.getItem(STORE);
+  const fresh = !localStorage.getItem(STORE), v = storedVault(), pk = !fresh && v && v.pk && v.pk.length && passkeyApi();
   return `<div class="lock">
     <div class="logo">◈</div>
     <h1 style="text-align:center">Waypoint</h1>
     <p class="muted" style="text-align:center">${fresh ? `Choose a passphrase of at least ${MIN_PASS} characters. Four or more unrelated words are easy to remember and hard to guess. It encrypts everything you record, and it cannot be recovered if forgotten.` : "Enter your passphrase."}</p>
+    ${pk ? `<button id="pkGo" style="margin-bottom:6px">Unlock with Face ID or passkey</button><div class="err" id="pkErr"></div><p class="muted" style="text-align:center">or use your passphrase</p>` : ""}
     <input id="pass" type="password" autocomplete="${fresh ? "new-password" : "current-password"}" placeholder="Passphrase">
     ${fresh ? `<input id="pass2" type="password" autocomplete="new-password" placeholder="Repeat passphrase" style="margin-top:10px">` : ""}
     <div class="err" id="err"></div>
@@ -320,6 +382,13 @@ function more(){
   <h2>Privacy</h2>
   <div class="card">
     <p class="muted">Everything stays encrypted on this device and nothing is uploaded. Waypoint locks the moment you leave the app. Clearing Safari's website data deletes the log, so keep a recent backup.</p>
+    <label>Face ID or passkey</label>
+    ${!passkeyApi() ? `<p class="muted">Passkeys are not available in this browser.</p>` :
+      (meta.pk && meta.pk.length ? `<p class="muted">Passkey unlock is on (${meta.pk.length} passkey${meta.pk.length>1?"s":""}). Your passphrase still works and is needed to open backups.</p>
+      <button class="ghost" id="pkOff">Turn off passkey unlock</button>` :
+      `<p class="muted">Unlock with Face ID instead of typing your passphrase. Needs iOS 18 or later. Your passphrase still works and is needed to open backups.</p>
+      <button class="ghost" id="pkOn">Set up Face ID or passkey unlock</button>`)}
+    <div class="err" id="pkErr"></div><div class="ok" id="pkOk"></div>
     <label>Change passphrase</label>
     <input id="cp0" type="password" autocomplete="current-password" placeholder="Current passphrase">
     <input id="cp1" type="password" autocomplete="new-password" placeholder="New passphrase (${MIN_PASS}+ characters)" style="margin-top:8px">
@@ -400,6 +469,7 @@ function afterOpen(){
   render();
 }
 let lastPass = "";
+const MIN_PASS_OK = "x".repeat(MIN_PASS); /* passkey unlocks skip the passphrase-length check */
 
 function bindLock(){
   const btn = $("#go"), err = $("#err");
@@ -421,6 +491,15 @@ function bindLock(){
     }
   };
   btn.onclick = go;
+  if ($("#pkGo")) $("#pkGo").onclick = async () => {
+    const b = $("#pkGo"), e = $("#pkErr"); e.textContent = "";
+    b.disabled = true; b.textContent = "Waiting for Face ID...";
+    try { await unlockWithPasskey(); lastPass = MIN_PASS_OK; afterOpen(); }
+    catch (x) {
+      b.disabled = false; b.textContent = "Unlock with Face ID or passkey";
+      e.textContent = x && x.name === "NotAllowedError" ? "Cancelled. Try again or use your passphrase." : "The passkey could not unlock the log. Use your passphrase.";
+    }
+  };
   ["#pass","#pass2"].forEach(id => { if ($(id)) $(id).onkeydown = e => e.key === "Enter" && go(); });
 }
 
@@ -446,7 +525,7 @@ function bindRestore(){
     err.textContent = ok.textContent = "";
     const f = file.files[0]; if (!f) return;
     const text = await f.text();
-    try { const v = JSON.parse(text); if (!v.salt || !v.iv || !v.ct) throw 0; }
+    try { const v = JSON.parse(text); if (!v || !v.iv || !v.ct || !(v.pw || v.salt)) throw 0; }
     catch { pending = null; $("#restoreAsk").classList.add("hidden"); return err.textContent = "That file is not a Waypoint backup."; }
     pending = text;
     $("#restoreAsk").classList.remove("hidden");
@@ -464,9 +543,8 @@ function bindRestore(){
     }
     if (!key){
       localStorage.setItem(STORE, pending);
-      key = o.key; salt = o.salt; iter = o.iter; data = o.data;
+      await adopt(o); await save();
       lastPass = $("#restorePass").value; pending = null;
-      if (!weakPass(lastPass)) await save();
       return afterOpen();
     }
     const ids = new Set(data.entries.map(e => e.id));
@@ -503,7 +581,7 @@ async function exportBackup(){
   const blob = new Blob([localStorage.getItem(STORE)], {type:"application/json"});
   const f = new File([blob], name, {type:"application/json"});
   if (navigator.canShare && navigator.canShare({files:[f]})){
-    try { await navigator.share({files:[f], title:"Waypoint backup"}); render(); return; } catch (e) { if (e.name === "AbortError") return; }
+    try { await withHold(() => navigator.share({files:[f], title:"Waypoint backup"})); render(); return; } catch (e) { if (e.name === "AbortError") return; }
   }
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.append(a); a.click(); a.remove();
@@ -551,6 +629,20 @@ function bind(){
   if ($("#del")) $("#del").onclick = async () => { if (!confirm("Delete this entry?")) return; data.entries = data.entries.filter(e => e.id !== openId); openId = null; await save(); render(); };
   if ($("#saveTest")) $("#saveTest").onclick = async () => { data.lastTest = $("#lastTest").value; data.testReminder = $("#testReminder").value; await save(); view = "home"; render(); };
   if ($("#export")) $("#export").onclick = exportBackup;
+  if ($("#pkOn")) $("#pkOn").onclick = async () => {
+    const e = $("#pkErr"), b = $("#pkOn"); e.textContent = ""; b.disabled = true; b.textContent = "Waiting for Face ID...";
+    try { await addPasskey(); render(); $("#pkOk").textContent = "Passkey unlock is on. Try it next time Waypoint locks."; }
+    catch (x) {
+      if (!key) return;
+      b.disabled = false; b.textContent = "Set up Face ID or passkey unlock";
+      e.textContent = x && x.message === "noprf" ? "This device or passkey cannot be used to encrypt Waypoint. Passkey unlock needs iOS 18 or later with iCloud Keychain." : x && x.name === "NotAllowedError" ? "Cancelled." : "Could not set up the passkey (" + (x && x.name || x) + ").";
+    }
+  };
+  if ($("#pkOff")) $("#pkOff").onclick = async () => {
+    if (!confirm("Turn off passkey unlock? You will need your passphrase to unlock.")) return;
+    meta.pk = []; await save(); render();
+    $("#pkOk").textContent = "Passkey unlock is off. To remove the passkey itself, delete \"Waypoint\" in the Passwords app.";
+  };
   if ($("#cpGo")) $("#cpGo").onclick = async () => {
     const e = $("#cpErr"), ok = $("#cpOk"), a = $("#cp1").value;
     e.textContent = ok.textContent = "";
@@ -568,8 +660,8 @@ function bind(){
 }
 
 /* Lock the moment the app leaves the screen (app switcher, home screen, another app, screen off). */
-document.addEventListener("visibilitychange", () => { if (document.hidden && key){ if (view === "form" && $("#at")) readForm(); lock(); } });
-addEventListener("pagehide", () => { if (key){ if (view === "form" && $("#at")) readForm(); lock(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden && key && !holdLock){ if (view === "form" && $("#at")) readForm(); lock(); } });
+addEventListener("pagehide", () => { if (key && !holdLock){ if (view === "form" && $("#at")) readForm(); lock(); } });
 
 render();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
