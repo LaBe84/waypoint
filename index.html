@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1f2a33">
+<meta name="theme-color" content="#002fa7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Waypoint">
 <meta name="robots" content="noindex">
@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <style>
-:root{--bg:#f4f1ec;--card:#fff;--ink:#1f2a33;--muted:#6b7680;--line:#e3ded6;--accent:#2f6f6a;--accent-soft:#dcebe8;--warn:#a5482f;--warn-soft:#f5e1da;--r:16px}
+:root{--bg:#f4f4f1;--card:#fff;--ink:#121620;--muted:#5f6470;--line:#e2e2dd;--accent:#002fa7;--accent-soft:#e3e9f8;--s1:#1f4fd1;--s2:#e0601c;--nr:#c4c4c8;--warn:#a5482f;--warn-soft:#f5e1da;--r:16px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;hyphens:none;word-break:normal;overflow-wrap:normal}
 main{max-width:520px;margin:0 auto;padding:20px 16px 110px}
@@ -59,6 +59,33 @@ nav a.on{color:var(--accent)}
 header{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;justify-content:space-between;max-width:520px;margin:0 auto;padding:calc(8px + env(safe-area-inset-top)) 16px 8px}
 header b{font-size:15px;color:var(--muted)}
 header button{width:auto;padding:9px 16px;font-size:15px;background:var(--ink)}
+.note{font-size:13px;margin:8px 0 0}
+.hero{display:flex;gap:10px}.hero>div{flex:1}.hero .big{font-size:44px;color:var(--accent)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--muted);margin-bottom:10px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.cols{display:flex;align-items:flex-end;gap:2px;height:150px;border-bottom:1px solid var(--line);padding-top:4px}
+.cols.short{height:120px;gap:10px}
+.col{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;position:relative;cursor:pointer}
+.stack{display:flex;flex-direction:column;gap:2px;min-height:0;border-radius:4px 4px 0 0;overflow:hidden}
+.stack i{display:block;min-height:3px}
+.xl{position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:11px;color:var(--muted);white-space:nowrap;margin-top:4px}
+.cols+.note,.cols+.muted{margin-top:26px}
+.vl{font-size:12px;text-align:center;color:var(--muted);font-weight:600;margin-bottom:3px}
+.heat{display:grid;grid-template-columns:38px repeat(4,1fr);gap:3px;font-size:12px}
+.heat .hl{color:var(--muted);text-align:center;align-self:end;padding-bottom:2px}.heat .dl{text-align:left;align-self:center}
+.cell{height:30px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-weight:600;color:var(--ink);cursor:pointer}
+.cell.dark{color:#fff}
+.split{display:flex;gap:2px;height:22px;border-radius:6px;overflow:hidden}.split i{display:block;cursor:pointer}
+.pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.pills span{background:var(--bg);border-radius:999px;padding:4px 10px;font-size:13px}
+.hbar{margin-bottom:10px;cursor:pointer}
+.div-axis{display:flex;justify-content:space-around;font-size:12px;color:var(--muted);margin:0 34px 6px 76px}
+.drow{display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer}
+.dlab{width:68px;font-size:14px}.dval{width:26px;text-align:right;font-size:13px;color:var(--muted)}
+.dtrack{flex:1;height:14px;position:relative;background:linear-gradient(var(--line),var(--line)) 50% 0/1px 100% no-repeat}
+.dtrack i{position:absolute;top:0;bottom:0;border-radius:4px}
+.tview{margin-top:12px;font-size:13px}.tview summary{color:var(--accent);cursor:pointer;font-weight:600}
+.tview table{border-collapse:collapse;margin-top:8px;width:100%}.tview th,.tview td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+.tip{position:fixed;z-index:20;background:var(--ink);color:#fff;font-size:13px;padding:7px 10px;border-radius:8px;max-width:260px;pointer-events:none}
 .ok{color:var(--accent);font-size:14px;min-height:20px;margin-top:8px}
 .panel{border-top:1px solid var(--line);margin-top:16px;padding-top:6px}
 .linkbtn{background:none;color:var(--accent);padding:10px 0;font-weight:600}
@@ -332,30 +359,111 @@ function history(){
 
 function insights(){
   const range = data.range || 90, m = range === "all" ? data.entries : within(range);
+  const N = m.length;
   /* Percentages only count entries where that question was answered. Blank means not recorded, never no. */
-  const share = (field, test) => {
+  const share = (field, test, what) => {
     const rec = m.filter(e => has(e, field));
-    return rec.length ? [Math.round(100 * rec.filter(test).length / rec.length) + "%", `of ${rec.length} with ${field === "chems" ? "chems" : "protection"} recorded`] : ["n/a", "not recorded"];
+    return rec.length ? [Math.round(100 * rec.filter(test).length / rec.length) + "%", `of ${rec.length} with ${what} recorded`] : ["n/a", "not recorded"];
   };
-  const [chP, chS] = share("chems", usedChems);
-  const [ncP, ncS] = share("protect", e => e.protect.includes("No condom"));
-  const bars = (field) => {
-    const rows = tally(m, field), missing = m.filter(e => !has(e, field)).length;
-    const body = rows.length ? rows.slice(0,10).map(([k,n]) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(k)}</span><span class="muted" style="flex:0">${n}</span></div><div class="bar"><i style="width:${100*n/rows[0][1]}%"></i></div></div>`).join("") : `<p class="muted">Nothing recorded.</p>`;
-    return `<div class="card">${body}${missing && rows.length ? `<p class="muted" style="margin:6px 0 0">Not recorded: ${missing} of ${m.length}</p>` : ""}</div>`;
+  const [chP, chS] = share("chems", usedChems, "chems");
+  const [ncP, ncS] = share("protect", e => e.protect.includes("No condom"), "protection");
+  /* Only count time the log has existed: since it was started or the earliest entry, whichever is first. */
+  const origin = Math.min(+new Date(data.started), ...data.entries.map(e => +new Date(e.at)));
+  const days = Math.max(7, (Date.now() - origin)/DAY);
+  const weeks = (range === "all" ? days : Math.min(range, days)) / 7;
+  /* change against the previous period of the same length, only when the log covers all of it */
+  let change = "";
+  if (range !== "all" && origin <= Date.now() - 2*range*DAY){
+    const prev = data.entries.filter(e => { const a = Date.now() - new Date(e.at); return a >= range*DAY && a < 2*range*DAY; }).length;
+    const d = N - prev;
+    change = `${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)} on the previous ${range === 365 ? "year" : range + " days"}`;
+  }
+  const missing = f => { const n = m.filter(e => !has(e, f)).length; return n ? `<p class="muted note">Not recorded: ${n} of ${N}</p>` : ""; };
+  const empty = `<p class="muted" style="margin:0">Nothing recorded.</p>`;
+  const tbl = (head, rows) => `<details class="tview"><summary>Show as table</summary><table><tr>${head.map(h => `<th>${esc(h)}</th>`).join("")}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></details>`;
+
+  /* 1. Encounters over time: stacked columns, weekly or monthly */
+  const monthly = range === 365 || range === "all";
+  const buckets = [];
+  if (monthly){
+    const first = range === "all" ? new Date(Math.min(Date.now(), ...data.entries.map(e => +new Date(e.at)), +new Date(data.started))) : new Date(Date.now() - 364*DAY);
+    const d = new Date(first.getFullYear(), first.getMonth(), 1), now = new Date();
+    while (d <= now){ const s = new Date(d); d.setMonth(d.getMonth()+1); buckets.push({s, e:new Date(d), label:s.toLocaleDateString("en-GB",{month:"short"}), long:s.toLocaleDateString("en-GB",{month:"long", year:"numeric"})}); }
+  } else {
+    const end = new Date(); end.setHours(24,0,0,0);
+    for (let i = Math.ceil(range/7) - 1; i >= 0; i--){
+      const e = new Date(end - i*7*DAY), s = new Date(e - 7*DAY);
+      buckets.push({s, e, label:s.toLocaleDateString("en-GB",{day:"numeric", month:"short"}), long:`Week from ${s.toLocaleDateString("en-GB",{day:"numeric", month:"long"})}`});
+    }
+  }
+  buckets.forEach(b => {
+    const inB = data.entries.filter(x => { const t = new Date(x.at); return t >= b.s && t < b.e; });
+    b.chem = inB.filter(usedChems).length;
+    b.none = inB.filter(x => has(x,"chems") && !usedChems(x)).length;
+    b.nr = inB.filter(x => !has(x,"chems")).length;
+    b.n = inB.length;
+  });
+  const maxB = Math.max(1, ...buckets.map(b => b.n));
+  const every = Math.ceil(buckets.length / 6);
+  const timeChart = `<div class="legend"><span><i style="background:var(--s1)"></i>No chems</span><span><i style="background:var(--s2)"></i>With chems</span><span><i style="background:var(--nr)"></i>Chems not recorded</span></div>
+    <div class="cols">${buckets.map((b,i) => `<div class="col" data-tip="${esc(b.long)}: ${b.n} encounter${b.n===1?"":"s"}${b.n ? ` (${b.none} no chems, ${b.chem} with chems, ${b.nr} not recorded)` : ""}">
+      <div class="stack" style="height:${100*b.n/maxB}%">${[["nr","var(--nr)"],["chem","var(--s2)"],["none","var(--s1)"]].map(([k,c]) => b[k] ? `<i style="flex:${b[k]};background:${c}"></i>` : "").join("")}</div>
+      <span class="xl">${i % every === 0 || i === buckets.length-1 ? esc(b.label) : ""}</span></div>`).join("")}</div>
+    <p class="muted note">Tallest ${monthly ? "month" : "week"}: ${maxB === 1 && !buckets.some(b=>b.n) ? 0 : maxB} encounter${maxB===1?"":"s"}. Tap a column for details.</p>
+    ${tbl([monthly ? "Month" : "Week", "Total", "No chems", "With chems", "Not recorded"], buckets.map(b => [b.long, b.n, b.none, b.chem, b.nr]))}`;
+
+  /* 2. When it happens: day by time-of-day heatmap */
+  const dayNames = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"], bands = ["Night","Morning","Afternoon","Evening"], bandHrs = ["00 to 06","06 to 12","12 to 18","18 to 24"];
+  const grid = dayNames.map(() => [0,0,0,0]);
+  m.forEach(e => { const t = new Date(e.at); grid[(t.getDay()+6)%7][Math.floor(t.getHours()/6)]++; });
+  const gmax = Math.max(1, ...grid.flat());
+  const ramp = ["#ecebe6","#d3dbf3","#a3b5e6","#5f7fd6","#1f4fd1","#002fa7"];
+  const shade = n => n ? ramp[Math.min(5, 1 + Math.floor(4.999 * (n-1) / Math.max(1, gmax-1)) + (gmax === 1 ? 4 : 0))] : ramp[0];
+  const heat = `<div class="heat"><span></span>${bands.map(b => `<span class="hl">${b}</span>`).join("")}
+    ${dayNames.map((d,i) => `<span class="hl dl">${d}</span>${grid[i].map((n,j) => `<span class="cell${n && shade(n) !== ramp[1] && shade(n) !== ramp[2] ? " dark" : ""}" style="background:${shade(n)}" data-tip="${d} ${bands[j].toLowerCase()} (${bandHrs[j]}): ${n}">${n || ""}</span>`).join("")}`).join("")}</div>
+    ${tbl(["Day", ...bands], dayNames.map((d,i) => [d, ...grid[i]]))}`;
+
+  /* 3. Ranked bars, as a share of the encounters where the question was answered */
+  const bars = field => {
+    const rows = tally(m, field), rec = m.filter(e => has(e, field)).length;
+    if (!rows.length) return empty;
+    return rows.slice(0,10).map(([k,n]) => `<div class="hbar" data-tip="${esc(k)}: ${n} of ${rec} recorded"><div class="row" style="justify-content:space-between"><span>${esc(k)}</span><span class="muted" style="flex:0;white-space:nowrap">${n} · ${Math.round(100*n/rec)}%</span></div><div class="bar"><i style="width:${100*n/rows[0][1]}%"></i></div></div>`).join("") + missing(field);
   };
-  const weeks = range === "all" ? Math.max(1, (Date.now() - new Date(data.started))/(7*DAY)) : range/7;
+
+  /* 4. Location: one split bar, home against away */
+  const placeRows = tally(m, "place"), placeRec = m.filter(e => has(e,"place")).length;
+  const home = (placeRows.find(r => r[0] === "My place") || [0,0])[1], away = placeRec - home;
+  const split = placeRec ? `<div class="split">${home ? `<i style="flex:${home};background:var(--s1)" data-tip="My place: ${home}"></i>` : ""}${away ? `<i style="flex:${away};background:var(--s2)" data-tip="Elsewhere: ${away}"></i>` : ""}</div>
+    <div class="legend" style="margin-top:8px"><span><i style="background:var(--s1)"></i>My place ${home} (${Math.round(100*home/placeRec)}%)</span><span><i style="background:var(--s2)"></i>Elsewhere ${away} (${Math.round(100*away/placeRec)}%)</span></div>
+    ${away ? `<div class="pills">${placeRows.filter(r => r[0] !== "My place").map(([k,n]) => `<span>${esc(k)} <b>${n}</b></span>`).join("")}</div>` : ""}${missing("place")}` : empty;
+
+  /* 5. Session length: ordinal columns on a one-hue ramp, short to long */
+  const lenCounts = LENGTH.map(l => m.filter(e => e.length === l).length), lmax = Math.max(1, ...lenCounts);
+  const lenRamp = ["#a3b5e6","#5f7fd6","#1f4fd1","#002fa7"];
+  const lengthChart = m.some(e => e.length) ? `<div class="cols short">${LENGTH.map((l,i) => `<div class="col" data-tip="${esc(l)}: ${lenCounts[i]}"><b class="vl">${lenCounts[i]}</b><div class="stack" style="height:${100*lenCounts[i]/lmax}%"><i style="flex:1;background:${lenRamp[i]}"></i></div><span class="xl">${esc(l.replace(" hours","h").replace(" hour","h"))}</span></div>`).join("")}</div>${missing("length")}` : empty;
+
+  /* 6. How I felt after: diverging bars, good feelings right, bad feelings left */
+  const POS = ["Good","Fine"], NEU = ["Flat"];
+  const fr = tally(m, "after"), fmax = Math.max(1, ...fr.map(r => r[1]));
+  const feel = fr.length ? `<div class="div-axis"><span>Felt worse</span><span>Felt OK</span></div>${FEELINGS.filter(f => fr.some(r => r[0] === f)).map(f => {
+      const n = fr.find(r => r[0] === f)[1], pos = POS.includes(f), neu = NEU.includes(f), w = 50*n/fmax;
+      return `<div class="drow" data-tip="${esc(f)}: ${n}"><span class="dlab">${esc(f)}</span><div class="dtrack">${neu ? `<i style="left:${50-w/2}%;width:${w}%;background:var(--nr)"></i>` : `<i style="${pos ? `left:50%` : `left:${50-w}%`};width:${w}%;background:${pos ? "var(--s1)" : "var(--s2)"}"></i>`}</div><span class="dval">${n}</span></div>`;
+    }).join("")}${missing("after")}` : empty;
+
   return `<h1>Stats</h1>
   <div class="seg" id="range" style="margin-bottom:14px">${[[30,"30 days"],[90,"90 days"],[365,"Year"],["all","All"]].map(([v,l]) => `<div data-r="${v}" class="${range==v?"on":""}">${l}</div>`).join("")}</div>
-  <div class="row">${stat(m.length,"Encounters")}${stat((m.length/weeks).toFixed(1),"Per week")}</div>
+  <div class="card hero"><div><div class="big">${N}</div><div class="muted">encounters${change ? `<br>${change}` : ""}</div></div><div><div class="big">${(N/weeks).toFixed(1)}</div><div class="muted">per week on average${range !== "all" && days < range ? `<br>over ${Math.round(days)} days logged` : ""}</div></div></div>
   <div class="row">${stat(chP,"Involved chems",`${chS}. Alcohol not counted.`)}${stat(ncP,"No condom",ncS)}</div>
-  <h2>Activity</h2>${bars("acts")}
-  <h2>Protection</h2>${bars("protect")}
-  <h2>Chems</h2>${bars("chems")}
-  <h2>Where we met</h2>${bars("met")}
-  <h2>Location</h2>${bars("place")}
-  ${m.some(e => e.lat != null) ? `<h2>Map</h2><div id="map" class="map" style="height:300px"></div>` : ""}
-  <h2>How I felt after</h2>${bars("after")}`;
+  <h2>Over time</h2><div class="card">${N || buckets.some(b=>b.n) ? timeChart : empty}</div>
+  <h2>When it happens</h2><div class="card">${N ? heat : empty}</div>
+  <h2>Where</h2><div class="card">${split}</div>
+  ${m.some(e => e.lat != null) ? `<div id="map" class="map" style="height:300px;margin:-2px 0 12px"></div>` : ""}
+  <h2>How I felt after</h2><div class="card">${feel}</div>
+  <h2>Activity</h2><div class="card">${bars("acts")}</div>
+  <h2>Protection</h2><div class="card">${bars("protect")}</div>
+  <h2>Chems</h2><div class="card">${bars("chems")}</div>
+  <h2>Length of session</h2><div class="card">${lengthChart}</div>
+  <h2>Where we met</h2><div class="card">${bars("met")}</div>`;
 }
 
 function more(){
@@ -420,7 +528,7 @@ async function showMaps(){
   if (!document.body.contains(el) || !key) return;
   const map = L.map(el, {attributionControl:true});
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:19, attribution:"© OpenStreetMap"}).addTo(map);
-  const dot = (lat, lng) => L.circleMarker([lat, lng], {radius:9, color:"#fff", weight:3, fillColor:"#2f6f6a", fillOpacity:1});
+  const dot = (lat, lng) => L.circleMarker([lat, lng], {radius:9, color:"#fff", weight:3, fillColor:"#002fa7", fillOpacity:1});
   if (view === "form"){
     liveMap = map; liveDot = null;
     const last = sorted().find(e => e.lat != null);
@@ -441,7 +549,7 @@ function setPin(lat, lng, recentre){
   draft.lat = +lat.toFixed(6); draft.lng = +lng.toFixed(6);
   if (liveMap && document.body.contains(liveMap.getContainer())){
     if (liveDot) liveDot.setLatLng([draft.lat, draft.lng]);
-    else liveDot = window.L.circleMarker([draft.lat, draft.lng], {radius:9, color:"#fff", weight:3, fillColor:"#2f6f6a", fillOpacity:1}).addTo(liveMap);
+    else liveDot = window.L.circleMarker([draft.lat, draft.lng], {radius:9, color:"#fff", weight:3, fillColor:"#002fa7", fillOpacity:1}).addTo(liveMap);
     if (recentre) liveMap.setView([draft.lat, draft.lng], 16);
   }
   $("#mapHint").textContent = "Pinned. Tap the map to move the pin.";
@@ -450,6 +558,7 @@ function setPin(lat, lng, recentre){
 /* ---------- render & events ---------- */
 function render(){
   const app = $("#app");
+  if (typeof tip !== "undefined") tip.hidden = true;
   if (!key){ app.innerHTML = lockScreen(); bindLock(); bindRestore(); return; }
   if (view === "rekey"){ app.innerHTML = rekeyScreen(); bindRekey(); return; }
   const tabs = [["home","◎","Overview"],["history","☰","Log"],["insights","◐","Stats"],["more","⋯","More"]];
@@ -658,6 +767,19 @@ function bind(){
     localStorage.removeItem(STORE); key = null; data = null; draft = null; view = "home"; render();
   };
 }
+
+/* Chart tooltips: hover on a computer, tap on a phone. */
+const tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; document.body.append(tip);
+function showTip(el){
+  if (!el){ tip.hidden = true; return; }
+  tip.textContent = el.dataset.tip; tip.hidden = false;
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth;
+  tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width/2 - w/2)) + "px";
+  tip.style.top = Math.max(8, r.top - tip.offsetHeight - 8) + "px";
+}
+document.addEventListener("pointerover", e => { if (e.pointerType === "mouse") showTip(e.target.closest("[data-tip]")); });
+document.addEventListener("click", e => showTip(e.target.closest("[data-tip]")));
+addEventListener("scroll", () => tip.hidden = true, {passive:true});
 
 /* Lock the moment the app leaves the screen (app switcher, home screen, another app, screen off). */
 document.addEventListener("visibilitychange", () => { if (document.hidden && key && !holdLock){ if (view === "form" && $("#at")) readForm(); lock(); } });
