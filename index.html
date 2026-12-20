@@ -128,8 +128,8 @@ function lockScreen(){
     <div class="logo">◈</div>
     <h1 style="text-align:center">Waypoint</h1>
     <p class="muted" style="text-align:center">${fresh ? "Choose a passcode. It encrypts everything you record on this device. There is no way to recover it if forgotten." : "Enter your passcode."}</p>
-    <input id="pass" type="password" inputmode="numeric" autocomplete="off" placeholder="Passcode (at least 4 characters)">
-    ${fresh ? `<input id="pass2" type="password" inputmode="numeric" autocomplete="off" placeholder="Repeat passcode" style="margin-top:10px">` : ""}
+    <input id="pass" type="password" autocomplete="off" placeholder="Passcode (at least 4 characters)">
+    ${fresh ? `<input id="pass2" type="password" autocomplete="off" placeholder="Repeat passcode" style="margin-top:10px">` : ""}
     <div class="err" id="err"></div>
     <button id="go" style="margin-top:8px">${fresh ? "Create private log" : "Unlock"}</button>
   </div>`;
@@ -237,20 +237,24 @@ function render(){
 }
 
 function bindLock(){
+  const btn = $("#go"), err = $("#err");
   const go = async () => {
-    const p = $("#pass").value, err = $("#err");
+    const p = $("#pass").value, fresh = !localStorage.getItem(STORE);
+    err.textContent = "";
     if (p.length < 4) return err.textContent = "Use at least 4 characters.";
+    if (fresh && p !== $("#pass2").value) return err.textContent = "Passcodes do not match.";
+    if (!window.crypto || !crypto.subtle) return err.textContent = "This browser cannot encrypt. Open the link in Safari or Chrome.";
+    btn.disabled = true; btn.textContent = "Working...";
     try {
-      if (!localStorage.getItem(STORE)){
-        if (p !== $("#pass2").value) return err.textContent = "Passcodes do not match.";
-        await create(p);
-      } else await unlock(p);
+      if (fresh) await create(p); else await unlock(p);
       render();
-    } catch { err.textContent = "That passcode is not right."; }
+    } catch (e) {
+      btn.disabled = false; btn.textContent = fresh ? "Create private log" : "Unlock";
+      err.textContent = fresh ? "Could not create the log (" + (e && e.name || e) + "). Open the link in Safari or Chrome, not inside another app." : "That passcode is not right.";
+    }
   };
-  $("#go").onclick = go;
+  btn.onclick = go;
   document.querySelectorAll("input").forEach(i => i.onkeydown = e => e.key === "Enter" && go());
-  $("#pass").focus();
 }
 
 function newDraft(){ return {at:new Date().toISOString(), met:"", partners:1, who:"", acts:[], protect:[], chems:[], length:"", after:[], notes:""}; }
