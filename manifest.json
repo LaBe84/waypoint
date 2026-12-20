@@ -1,6 +1,6 @@
 {
-  "name": "Waypoint",
-  "short_name": "Waypoint",
+  "name": "Notch",
+  "short_name": "Notch",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#002fa7">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Waypoint">
+<meta name="apple-mobile-web-app-title" content="Notch">
 <meta name="robots" content="noindex">
-<title>Waypoint</title>
+<title>Notch</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
@@ -96,7 +96,7 @@ a.ghost-link{background:var(--card);color:var(--ink);border:1px solid var(--line
 <div id="app"></div>
 <script>
 "use strict";
-/* Waypoint: a private, on-device encounter log.
+/* Notch: a private, on-device encounter log.
    All data is encrypted with AES-GCM. See the crypto section for how the keys work.
    Nothing is sent anywhere. */
 
@@ -184,7 +184,7 @@ async function withHold(fn){ holdLock++; try { return await fn(); } finally { se
 async function addPasskey(){
   const prfSalt = rand(32);
   const cred = await withHold(() => navigator.credentials.create({publicKey:{
-    rp:{name:"Waypoint"}, user:{id:rand(16), name:"Waypoint log", displayName:"Waypoint log"},
+    rp:{name:"Notch"}, user:{id:rand(16), name:"Notch log", displayName:"Notch log"},
     challenge:rand(32), pubKeyCredParams:[{type:"public-key", alg:-7},{type:"public-key", alg:-257}],
     authenticatorSelection:{residentKey:"required", userVerification:"required"},
     extensions:{prf:{eval:{first:prfSalt}}}}}));
@@ -250,7 +250,7 @@ function tally(list, field){
 const chips = (name, opts, sel) => `<div class="chips" data-group="${name}">${opts.map(o => `<div class="chip ${sel.includes(o)?"on":""}" data-v="${esc(o)}">${esc(o)}</div>`).join("")}</div>`;
 const single = (name, opts, val) => `<div class="chips" data-single="${name}">${opts.map(o => `<div class="chip ${val===o?"on":""}" data-v="${esc(o)}">${esc(o)}</div>`).join("")}</div>`;
 const stat = (n, l, sub) => `<div class="card" style="text-align:center"><div class="big" style="font-size:30px">${n}</div><div class="muted">${l}</div>${sub ? `<div class="muted" style="font-size:12px;margin-top:4px">${sub}</div>` : ""}</div>`;
-const restoreHelp = `Choose a Waypoint backup file, then enter the passphrase that was in use when the backup was made.`;
+const restoreHelp = `Choose a Notch backup file, then enter the passphrase that was in use when the backup was made.`;
 const restorePanel = () => `<input id="restoreFile" type="file" accept=".json,application/json" class="hidden">
   <div id="restoreAsk" class="${pending ? "" : "hidden"}">
     <label>Passphrase for this backup</label>
@@ -264,7 +264,7 @@ function lockScreen(){
   const fresh = !localStorage.getItem(STORE), v = storedVault(), pk = !fresh && v && v.pk && v.pk.length && passkeyApi();
   return `<div class="lock">
     <div class="logo">◈</div>
-    <h1 style="text-align:center">Waypoint</h1>
+    <h1 style="text-align:center">Notch</h1>
     <p class="muted" style="text-align:center">${fresh ? `Choose a passphrase of at least ${MIN_PASS} characters. Four or more unrelated words are easy to remember and hard to guess. It encrypts everything you record, and it cannot be recovered if forgotten.` : "Enter your passphrase."}</p>
     ${pk ? `<button id="pkGo" style="margin-bottom:6px">Unlock with Face ID or passkey</button><div class="err" id="pkErr"></div><p class="muted" style="text-align:center">or use your passphrase</p>` : ""}
     <input id="pass" type="password" autocomplete="${fresh ? "new-password" : "current-password"}" placeholder="Passphrase">
@@ -279,7 +279,7 @@ function lockScreen(){
 function rekeyScreen(){
   return `<div class="lock">
     <h1>Set a longer passphrase</h1>
-    <p class="muted">Waypoint now needs a passphrase of at least ${MIN_PASS} characters. Four or more unrelated words work well. Your log is re-encrypted with it straight away.</p>
+    <p class="muted">Notch now needs a passphrase of at least ${MIN_PASS} characters. Four or more unrelated words work well. Your log is re-encrypted with it straight away.</p>
     <input id="np1" type="password" autocomplete="new-password" placeholder="New passphrase">
     <input id="np2" type="password" autocomplete="new-password" placeholder="Repeat new passphrase" style="margin-top:10px">
     <div class="err" id="err"></div>
@@ -489,7 +489,7 @@ function more(){
   </div>
   <h2>Privacy</h2>
   <div class="card">
-    <p class="muted">Everything stays encrypted on this device and nothing is uploaded. Waypoint locks the moment you leave the app. Clearing Safari's website data deletes the log, so keep a recent backup.</p>
+    <p class="muted">Everything stays encrypted on this device and nothing is uploaded. Notch locks the moment you leave the app. Clearing Safari's website data deletes the log, so keep a recent backup.</p>
     <label>Face ID or passkey</label>
     ${!passkeyApi() ? `<p class="muted">Passkeys are not available in this browser.</p>` :
       (meta.pk && meta.pk.length ? `<p class="muted">Passkey unlock is on (${meta.pk.length} passkey${meta.pk.length>1?"s":""}). Your passphrase still works and is needed to open backups.</p>
@@ -563,7 +563,7 @@ function render(){
   if (view === "rekey"){ app.innerHTML = rekeyScreen(); bindRekey(); return; }
   const tabs = [["home","◎","Overview"],["history","☰","Log"],["insights","◐","Stats"],["more","⋯","More"]];
   const body = view === "form" ? form() : {home, history, insights, more}[view]();
-  app.innerHTML = `<header><b>Waypoint</b><button id="lockTop" aria-label="Lock Waypoint">Lock</button></header>
+  app.innerHTML = `<header><b>Notch</b><button id="lockTop" aria-label="Lock Notch">Lock</button></header>
   <main>${body}</main>${view === "form" ? "" : `<nav>${tabs.map(([v,i,l]) => `<a href="#" data-tab="${v}" class="${view===v?"on":""}"><span>${i}</span>${l}</a>`).join("")}</nav>`}`;
   bind();
   bindRestore();
@@ -635,7 +635,7 @@ function bindRestore(){
     const f = file.files[0]; if (!f) return;
     const text = await f.text();
     try { const v = JSON.parse(text); if (!v || !v.iv || !v.ct || !(v.pw || v.salt)) throw 0; }
-    catch { pending = null; $("#restoreAsk").classList.add("hidden"); return err.textContent = "That file is not a Waypoint backup."; }
+    catch { pending = null; $("#restoreAsk").classList.add("hidden"); return err.textContent = "That file is not a Notch backup."; }
     pending = text;
     $("#restoreAsk").classList.remove("hidden");
     $("#restorePass").value = ""; $("#restorePass").focus();
@@ -648,7 +648,7 @@ function bindRestore(){
     try { o = await openVault(pending, $("#restorePass").value); }
     catch (e) {
       btn.disabled = false; btn.textContent = "Restore";
-      return err.textContent = e.message === "passphrase" ? "That passphrase does not open this backup." : "That file is not a Waypoint backup.";
+      return err.textContent = e.message === "passphrase" ? "That passphrase does not open this backup." : "That file is not a Notch backup.";
     }
     if (!key){
       localStorage.setItem(STORE, pending);
@@ -686,11 +686,11 @@ function readForm(){
 async function exportBackup(){
   data.lastBackup = new Date().toISOString();
   await save();
-  const name = `waypoint-backup-${today()}.json`;
+  const name = `notch-backup-${today()}.json`;
   const blob = new Blob([localStorage.getItem(STORE)], {type:"application/json"});
   const f = new File([blob], name, {type:"application/json"});
   if (navigator.canShare && navigator.canShare({files:[f]})){
-    try { await withHold(() => navigator.share({files:[f], title:"Waypoint backup"})); render(); return; } catch (e) { if (e.name === "AbortError") return; }
+    try { await withHold(() => navigator.share({files:[f], title:"Notch backup"})); render(); return; } catch (e) { if (e.name === "AbortError") return; }
   }
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.append(a); a.click(); a.remove();
@@ -740,17 +740,17 @@ function bind(){
   if ($("#export")) $("#export").onclick = exportBackup;
   if ($("#pkOn")) $("#pkOn").onclick = async () => {
     const e = $("#pkErr"), b = $("#pkOn"); e.textContent = ""; b.disabled = true; b.textContent = "Waiting for Face ID...";
-    try { await addPasskey(); render(); $("#pkOk").textContent = "Passkey unlock is on. Try it next time Waypoint locks."; }
+    try { await addPasskey(); render(); $("#pkOk").textContent = "Passkey unlock is on. Try it next time Notch locks."; }
     catch (x) {
       if (!key) return;
       b.disabled = false; b.textContent = "Set up Face ID or passkey unlock";
-      e.textContent = x && x.message === "noprf" ? "This device or passkey cannot be used to encrypt Waypoint. Passkey unlock needs iOS 18 or later with iCloud Keychain." : x && x.name === "NotAllowedError" ? "Cancelled." : "Could not set up the passkey (" + (x && x.name || x) + ").";
+      e.textContent = x && x.message === "noprf" ? "This device or passkey cannot be used to encrypt Notch. Passkey unlock needs iOS 18 or later with iCloud Keychain." : x && x.name === "NotAllowedError" ? "Cancelled." : "Could not set up the passkey (" + (x && x.name || x) + ").";
     }
   };
   if ($("#pkOff")) $("#pkOff").onclick = async () => {
     if (!confirm("Turn off passkey unlock? You will need your passphrase to unlock.")) return;
     meta.pk = []; await save(); render();
-    $("#pkOk").textContent = "Passkey unlock is off. To remove the passkey itself, delete \"Waypoint\" in the Passwords app.";
+    $("#pkOk").textContent = "Passkey unlock is off. To remove the passkey itself, delete \"Notch\" (or \"Waypoint\" if you set it up before the rename) in the Passwords app.";
   };
   if ($("#cpGo")) $("#cpGo").onclick = async () => {
     const e = $("#cpErr"), ok = $("#cpOk"), a = $("#cp1").value;
