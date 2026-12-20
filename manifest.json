@@ -1,6 +1,6 @@
 {
-  "name": "Notch",
-  "short_name": "Notch",
+  "name": "NoTch",
+  "short_name": "NoTch",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
